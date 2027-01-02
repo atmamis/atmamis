@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ArrowLeftRight, Check, Clock, LogIn, Monitor, MoreHorizontal, PauseCircle, Pencil, PlayCircle, RefreshCw, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import type { ManagedAccountProvider, RegisteredAccountView } from "@herdr-pocket/protocol";
@@ -13,7 +13,13 @@ import {
   computeSyncedHostNames,
   isAccountSlotDuplicate,
   resolveAccountDisplayIdentity,
+  revealOwnerAccountEmails,
+  useRevealedAccountEmails,
 } from "../lib/accountPoolSyncClient";
+import {
+  buildAccountQuotaWindowChips,
+  mergeCrossHostLogicalAccounts,
+} from "../lib/accountPoolDisplayModel";
 import { sortAccountsForPoolDisplay } from "../lib/quotaPoolHelpers";
 import {
   resolveRegisteredAccountDisplayState,
@@ -118,9 +124,20 @@ export function QuotasAccountSwitcherTray({
     [countdownNowMs, providerAccounts],
   );
 
-  const emptyRevealedMap = useMemo(() => new Map<string, string>(), []);
-  const activeRevealedMap = revealedEmails ?? emptyRevealedMap;
+  const storeRevealedEmails = useRevealedAccountEmails();
+  const activeRevealedMap = revealedEmails ?? storeRevealedEmails;
   const poolScopeAccounts = allRegisteredAccounts ?? providerAccounts;
+  const logicalRows = useMemo(
+    () => mergeCrossHostLogicalAccounts(orderedAccounts, activeRevealedMap, hostById),
+    [activeRevealedMap, hostById, orderedAccounts],
+  );
+  const hostRevealKey = useMemo(() => usageHosts.map((h) => h.id).sort().join(","), [usageHosts]);
+
+  useEffect(() => {
+    if (revealedEmails !== undefined || privacyMask || usageHosts.length === 0 || providerAccounts.length === 0) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    void revealOwnerAccountEmails(usageHosts, { provider: managedProvider });
+  }, [hostRevealKey, managedProvider, privacyMask, providerAccounts.length, revealedEmails, usageHosts]);
 
   if (orderedAccounts.length === 0) return null;
 
@@ -148,17 +165,21 @@ export function QuotasAccountSwitcherTray({
         </div>
       ) : null}
       <div className="sf-quota-switcher-list">
-        {orderedAccounts.map((acct) => {
-          const rowKey = `${acct.hostId ?? ""}:${acct.id}`;
+        {logicalRows.map((row) => {
+          const acct = row.primaryAccount;
+          const switchAcct = row.switchTargetAccount ?? acct;
+          const rowKey = row.rowKey;
           const display = resolveRegisteredAccountDisplayState(acct, countdownNowMs);
+          const windowChips = buildAccountQuotaWindowChips(row.mergedQuotaBars, countdownNowMs, warnRemainingPct);
           const visualState = classifyAccountRowVisualState(acct, countdownNowMs);
           const healthState = classifyAccountHealthState(acct, countdownNowMs, warnRemainingPct);
           const healthLabel = accountHealthDotTitle(healthState);
           const isAuthInvalid = healthState === "expired" || healthState === "signed_out";
           const isPausedAuto = pausedSet.has(acct.id);
-          const isSwitchingThis = accountBusyKey === `switch:${acct.hostId ?? ""}:${acct.provider}:${acct.id}`;
+          const isSwitchingThis = accountBusyKey === `switch:${switchAcct.hostId ?? ""}:${switchAcct.provider}:${switchAcct.id}`;
           const isProbingThis = accountBusyKey === `probe:${acct.hostId ?? ""}:${acct.provider}`;
           const targetHost = resolveStrictAccountHost(acct, hostById, usageHosts);
+          const switchTargetHost = resolveStrictAccountHost(switchAcct, hostById, usageHosts);
           const isPendingRemoveRow = Boolean(
             pendingRemove &&
               pendingRemove.account.id === acct.id &&
@@ -170,16 +191,21 @@ export function QuotasAccountSwitcherTray({
           const identity = resolveAccountDisplayIdentity(acct, activeRevealedMap, privacyMask);
           const isDuplicate = isAccountSlotDuplicate(acct, poolScopeAccounts);
           const syncedInfo = computeSyncedHostNames(acct, poolScopeAccounts, hostById);
+          const effectiveSyncedCount = Math.max(syncedInfo.count, row.hostBindings.length);
+          const effectiveSyncedNames = row.hostBindings.length > syncedInfo.hostNames.length
+            ? row.hostBindings.map((b) => b.hostName)
+            : syncedInfo.hostNames;
 
           return (
             <div
               key={rowKey}
-              className={`sf-quota-switcher-row is-state-${visualState} is-health-${healthState}${acct.isActive ? " is-active" : ""}${isPendingRemoveRow ? " is-confirming-remove" : ""}`}
+              className={`sf-quota-switcher-row is-state-${visualState} is-health-${healthState}${row.isActiveAnywhere ? " is-active" : ""}${isPendingRemoveRow ? " is-confirming-remove" : ""}`}
               data-testid="quotas-switch-account-row"
-              data-active={acct.isActive ? "true" : "false"}
+              data-active={row.isActiveAnywhere ? "true" : "false"}
               data-row-state={visualState}
               data-health-state={healthState}
               data-host-id={acct.hostId ?? ""}
+              data-merged-hosts={row.isMergedMultiHost ? String(row.hostBindings.length) : undefined}
             >
               {isPendingRemoveRow ? (
                 renderRemoveConfirm ? (
@@ -209,12 +235,25 @@ export function QuotasAccountSwitcherTray({
                         title={healthLabel}
                         aria-label={healthLabel}
                       />
-                      {acct.isActive ? (
+                      {row.isActiveAnywhere && !row.isMergedMultiHost ? (
                         <span className="sf-quota-current-pill" data-testid="quotas-account-active-pill">
                           当前
                         </span>
                       ) : null}
-                      {showHostBadge && displayHostName ? (
+                      {row.isMergedMultiHost ? (
+                        row.hostBindings.map((b) => (
+                          <span
+                            key={`${b.hostId}:${b.account.id}`}
+                            className={`sf-quota-host-summary${b.isActive ? " is-active-host" : ""}`}
+                            data-testid="quotas-account-host-chip"
+                            title={`${b.hostName}（${b.isActive ? "当前使用" : "备用槽位"}）`}
+                          >
+                            <Monitor size={10} aria-hidden="true" />
+                            <span className="truncate">{b.hostName}</span>
+                            <span className="sf-quota-host-role">{b.isActive ? "当前" : "备用"}</span>
+                          </span>
+                        ))
+                      ) : showHostBadge && displayHostName ? (
                         <span className="sf-quota-host-summary" data-testid="quotas-account-host-chip" title={`归属设备：${displayHostName}`}>
                           <Monitor size={10} aria-hidden="true" />
                           <span className="truncate">{displayHostName}</span>
@@ -268,44 +307,71 @@ export function QuotasAccountSwitcherTray({
                           重复
                         </span>
                       ) : null}
-                      {syncedInfo.count > 1 ? (
+                      {effectiveSyncedCount > 1 ? (
                         <span
                           className="sf-account-synced-chip"
                           data-testid="quotas-account-synced-badge"
-                          title={`已同步设备：${syncedInfo.hostNames.join("、")}`}
+                          title={`已同步设备：${effectiveSyncedNames.join("、")}`}
                         >
-                          已同步至 {syncedInfo.count} 台电脑
+                          已同步至 {effectiveSyncedCount} 台电脑
                         </span>
                       ) : null}
                       {acct.plan ? <span className="sf-quota-plan-text">{acct.plan}</span> : null}
-                      {recommendedAccountId && acct.id === recommendedAccountId && !acct.isActive ? (
+                      {recommendedAccountId && acct.id === recommendedAccountId && !row.isActiveAll ? (
                         <PocketBadge tone="mint" data-testid="quotas-best-standby-badge">
                           <Sparkles size={10} aria-hidden="true" />
                           <span>最高余量</span>
                         </PocketBadge>
                       ) : null}
-                      {isPausedAuto && !acct.isActive ? (
+                      {isPausedAuto && !row.isActiveAll ? (
                         <span className="sf-quota-plan-text" data-testid="quotas-paused-auto-badge">已暂停自动切换</span>
                       ) : null}
                     </div>
-                    <div className="sf-quota-switcher-sub">
-                      {typeof acct.primaryRemainPct === "number" && Number.isFinite(acct.primaryRemainPct) ? (
-                        <span className="sf-quota-row-mini-bar" aria-hidden="true">
+                    {windowChips.length > 0 ? (
+                      <div className="sf-quota-switcher-windows" data-testid="quotas-account-windows">
+                        {windowChips.map((w) => (
                           <span
-                            className={`sf-quota-row-mini-fill tone-${display.badgeTone}`}
-                            style={{ width: `${Math.max(acct.primaryRemainPct > 0 ? 4 : 0, Math.min(100, acct.primaryRemainPct))}%` }}
-                          />
-                        </span>
-                      ) : null}
-                      <span className={`sf-quota-row-metric tone-${display.badgeTone} mono num`}>{display.badgeLabel}</span>
-                      {display.resetCountdownLabel ? (
-                        <span className="sf-quota-switcher-countdown mono">
-                          <Clock size={10} aria-hidden="true" />
-                          <span>{display.resetCountdownLabel}</span>
-                        </span>
-                      ) : null}
-                      {acct.statusNote ? <span className="sf-quota-switcher-note truncate" title={acct.statusNote}>{acct.statusNote}</span> : null}
-                    </div>
+                            key={w.key}
+                            className={`sf-quota-window-chip tone-${w.tone}${w.tier === "secondary" ? " is-secondary" : ""}`}
+                            data-testid="quotas-account-window-chip"
+                            data-window-tier={w.tier}
+                            title={`${w.label} · 剩余 ${w.remainText}${w.resetLabel ? ` · 重置 ${w.resetLabel}` : ""}${w.note ? ` · ${w.note}` : ""}`}
+                          >
+                            <span className="sf-quota-window-label">{w.label}</span>
+                            <span className="sf-quota-window-bar" aria-hidden="true">
+                              <span className={`sf-quota-row-mini-fill tone-${w.tone}`} style={{ width: `${w.fillPct}%` }} />
+                            </span>
+                            <span className={`sf-quota-window-pct tone-${w.tone} mono num`}>{w.remainText}</span>
+                            {w.resetLabel ? (
+                              <span className="sf-quota-window-reset mono">
+                                <Clock size={9.5} aria-hidden="true" />
+                                <span>{w.resetLabel}</span>
+                              </span>
+                            ) : null}
+                          </span>
+                        ))}
+                        {acct.statusNote ? <span className="sf-quota-switcher-note truncate" title={acct.statusNote}>{acct.statusNote}</span> : null}
+                      </div>
+                    ) : (
+                      <div className="sf-quota-switcher-sub">
+                        {typeof acct.primaryRemainPct === "number" && Number.isFinite(acct.primaryRemainPct) ? (
+                          <span className="sf-quota-row-mini-bar" aria-hidden="true">
+                            <span
+                              className={`sf-quota-row-mini-fill tone-${display.badgeTone}`}
+                              style={{ width: `${Math.max(acct.primaryRemainPct > 0 ? 4 : 0, Math.min(100, acct.primaryRemainPct))}%` }}
+                            />
+                          </span>
+                        ) : null}
+                        <span className={`sf-quota-row-metric tone-${display.badgeTone} mono num`}>{display.badgeLabel}</span>
+                        {display.resetCountdownLabel ? (
+                          <span className="sf-quota-switcher-countdown mono">
+                            <Clock size={10} aria-hidden="true" />
+                            <span>{display.resetCountdownLabel}</span>
+                          </span>
+                        ) : null}
+                        {acct.statusNote ? <span className="sf-quota-switcher-note truncate" title={acct.statusNote}>{acct.statusNote}</span> : null}
+                      </div>
+                    )}
                   </div>
 
                   <div className="sf-quota-switcher-actions">
@@ -321,18 +387,18 @@ export function QuotasAccountSwitcherTray({
                         <span>{isProbingThis ? "检测中…" : display.recoveryLabel}</span>
                       </PocketButton>
                     ) : null}
-                    {acct.isActive ? (
+                    {row.isActiveAll ? (
                       !isAuthInvalid ? <span className="sf-quota-action-placeholder" aria-hidden="true" /> : null
                     ) : !isAuthInvalid ? (
                       renderSwitchButton ? (
                         renderSwitchButton({
-                          acct,
+                          acct: switchAcct,
                           isSwitching: isSwitchingThis,
-                          disabled: !acct.switchable || !targetHost || accountBusyKey !== null,
-                          onClick: () => onSwitchAccount(acct),
+                          disabled: !switchAcct.switchable || !switchTargetHost || accountBusyKey !== null,
+                          onClick: () => onSwitchAccount(switchAcct),
                         })
                       ) : (
-                        <PocketButton size="sm" variant="soft" data-testid="quotas-switch-account-btn" disabled={!acct.switchable || !targetHost || accountBusyKey !== null} onClick={() => onSwitchAccount(acct)}>
+                        <PocketButton size="sm" variant="soft" data-testid="quotas-switch-account-btn" title={row.isMergedMultiHost && switchTargetHost ? `在「${switchTargetHost.name}」切至该账号` : undefined} disabled={!switchAcct.switchable || !switchTargetHost || accountBusyKey !== null} onClick={() => onSwitchAccount(switchAcct)}>
                           {isSwitchingThis ? <RefreshCw size={12} /> : <ArrowLeftRight size={12} />}
                           <span>{isSwitchingThis ? "切换中…" : "切换"}</span>
                         </PocketButton>

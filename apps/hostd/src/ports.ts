@@ -2,6 +2,10 @@ import type { ProcessInfo, ExecPsFn } from "./processHelpers.ts";
 export type { ProcessInfo, ExecPsFn } from "./processHelpers.ts";
 import { annotateCodexHelpersInChain, PS_PID_CHAIN_MAX_HOPS, PS_PID_CHAIN_TIMEOUT_MS } from "./processHelpers.ts";
 export { extractInternalHelperToken } from "./processHelpers.ts";
+import {
+  buildIdlePortScanSignature, clearProcessTableCache, getCachedIdlePortScan,
+  getSharedProcessTable, invalidateIdlePortScanCache, storeIdlePortScan,
+} from "./portsScanCache.ts";
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { readdir, readFile, readlink } from "node:fs/promises";
@@ -45,8 +49,8 @@ export interface PortScannerDeps {
   killPid?: (pid: number) => void;
   selfPid?: number;
   excludedPorts?: ReadonlySet<number>;
-  allAgents?: readonly Agent[];
-  now?: () => number;
+  allAgents?: readonly Agent[]; now?: () => number;
+  bypassIdleCache?: boolean; allowIdleScanCache?: boolean; idleScanTtlMs?: number;
 }
 
 const MAX_HOPS = 16;
@@ -506,7 +510,7 @@ function deleteProbeCacheForListener(pid: number, host: string, port: number): v
 }
 
 export function clearPortProbeCacheForTest(): void {
-  probeCache.clear();
+  probeCache.clear(); clearProcessTableCache(); invalidateIdlePortScanCache();
 }
 
 export function getPortProbeCacheSizeForTest(): number {
@@ -989,7 +993,7 @@ async function liveProcessRow(pid: number, execFn: ExecPsFn): Promise<ProcessInf
 
 export async function defaultListProcessParents(
   plat: NodeJS.Platform = process.platform,
-  opts?: { targetPid?: number; foregroundPid?: number; execFile?: ExecPsFn },
+  opts?: { targetPid?: number; foregroundPid?: number; execFile?: ExecPsFn; bypassCache?: boolean; cacheTtlMs?: number; allowCache?: boolean },
 ): Promise<Map<number, ProcessInfo>> {
   const execFn: ExecPsFn = opts?.execFile ?? execFileAsync;
   const map = new Map<number, ProcessInfo>();
@@ -1015,7 +1019,8 @@ export async function defaultListProcessParents(
   const psOpts = { timeout: PS_PROCESS_TABLE_TIMEOUT_MS, maxBuffer: PS_PROCESS_TABLE_MAX_BUFFER };
   const fullScan = async () => parsePsProcesses((await execFn("ps", ["-axo", PS_COLUMNS], psOpts)).stdout);
   const { targetPid, foregroundPid } = opts ?? {};
-  let resolved = await fullScan().catch(() => map);
+  const useSharedCache = (!opts?.execFile || opts?.allowCache === true) && !opts?.bypassCache;
+  let resolved = await (useSharedCache ? getSharedProcessTable(plat, fullScan, { targetPid, ttlMs: opts?.cacheTtlMs }) : fullScan()).catch(() => map);
   const degraded = targetPid && targetPid > 1 && !resolved.has(targetPid);
   if (degraded) {
     const seen = new Set<number>();
@@ -1481,6 +1486,9 @@ export async function scanAgentListeningPorts(
   const isProjectRoot = deps.isProjectRoot ?? defaultIsProjectRoot;
   const hasGitDir = deps.hasGitDir ?? defaultHasGitDir;
   const hasSyntheticProcessMocks = Boolean(deps.listProcessParents || deps.listListeners);
+  const useIdleCache = !deps.bypassIdleCache && (deps.allowIdleScanCache === true || !hasSyntheticProcessMocks);
+  const idleSig = useIdleCache ? buildIdlePortScanSignature(agents, terminals, plat, selfPid, deps.excludedPorts) : null;
+  if (idleSig) { const hit = getCachedIdlePortScan(idleSig, nowMs, deps.idleScanTtlMs); if (hit) return hit; }
 
   const pidToAgent = new Map<number, Agent>();
   const agentByLocalId = new Map<string, Agent>();
@@ -1510,6 +1518,7 @@ export async function scanAgentListeningPorts(
   const rawListeners = await (deps.listListeners ? deps.listListeners() : defaultListListeners(plat, procs));
   if (rawListeners.length === 0) {
     pruneProbeCache(new Set(), nowMs);
+    if (useIdleCache) storeIdlePortScan(idleSig, nowMs, result);
     return result;
   }
 
@@ -1814,50 +1823,29 @@ export async function scanAgentListeningPorts(
     }),
   );
 
-  for (const arr of result.values()) {
-    arr.sort((a, b) => a.port - b.port);
-  }
+  for (const arr of result.values()) arr.sort((a, b) => a.port - b.port);
+  if (useIdleCache) storeIdlePortScan(idleSig, nowMs, result);
   return result;
 }
 
 /** Stops a listening child process only after verifying it belongs to the target agent's process tree. */
 export async function stopAgentListeningPort(
-  agent: Agent,
-  pid: number,
-  port: number,
-  terminals: ReadonlyMap<string, PortTerminalRef>,
-  deps: PortScannerDeps = {},
+  agent: Agent, pid: number, port: number, terminals: ReadonlyMap<string, PortTerminalRef>, deps: PortScannerDeps = {},
 ): Promise<AgentListeningPort[]> {
   const selfPid = deps.selfPid ?? process.pid;
-  if (
-    !Number.isInteger(pid) ||
-    pid <= 1 ||
-    pid === selfPid ||
-    !Number.isInteger(port) ||
-    port <= 0 ||
-    port > 65535
-  ) {
+  if (!Number.isInteger(pid) || pid <= 1 || pid === selfPid || !Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new Error(`端口 :${port} 不属于当前会话或已停止`);
   }
-  const scanAgents =
-    deps.allAgents && deps.allAgents.length > 0
-      ? deps.allAgents.some((a) => a.key === agent.key)
-        ? deps.allAgents
-        : [...deps.allAgents, agent]
-      : [agent];
-  const scanned = await scanAgentListeningPorts(scanAgents, terminals, deps);
+  const scanAgents = deps.allAgents && deps.allAgents.length > 0
+    ? (deps.allAgents.some((a) => a.key === agent.key) ? deps.allAgents : [...deps.allAgents, agent])
+    : [agent];
+  const scanned = await scanAgentListeningPorts(scanAgents, terminals, { ...deps, bypassIdleCache: true });
   const owned = scanned.get(agent.key) ?? [];
   const target = owned.find((p) => p.pid === pid && p.port === port);
-  if (!target) {
-    throw new Error(`端口 :${port} 不属于当前会话或已停止`);
-  }
+  if (!target) throw new Error(`端口 :${port} 不属于当前会话或已停止`);
   const killFn = deps.killPid ?? ((p: number) => process.kill(p, "SIGTERM"));
-  try {
-    killFn(target.pid);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code !== "ESRCH") throw err;
-  }
+  try { killFn(target.pid); } catch (err) { if ((err as NodeJS.ErrnoException)?.code !== "ESRCH") throw err; }
   deleteProbeCacheForListener(target.pid, target.host, target.port);
+  invalidateIdlePortScanCache();
   return owned.filter((p) => !(p.pid === target.pid && p.port === target.port));
 }

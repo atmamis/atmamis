@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import {
+  CHAT_WINDOW_GAP_PX,
+  CHAT_WINDOW_MAX_DYNAMIC_ROWS,
   centerChatPage,
   chatPageSize,
   computeDynamicChatWindowSize,
@@ -13,6 +15,7 @@ import {
   recordChatSlotHeight,
   type ChatSlotHeightCache,
 } from "./chatWindow";
+import { computePrefetchChatWindowSize } from "./chatScrollSmoothness";
 import { captureReadingAnchor } from "./chatLayoutTelemetry";
 import type { ThreadSegment } from "./chatThreadLedger";
 
@@ -99,9 +102,11 @@ export function useChatWindow(
   matchId: string | undefined,
   visible: boolean,
   scrollRef: RefObject<HTMLDivElement | null>,
+  onProgrammaticScroll?: (scrollTop: number) => void,
 ) {
   const before = useRef<HTMLDivElement>(null);
   const after = useRef<HTMLDivElement>(null);
+  const pendingShiftKeyRef = useRef<string | null>(null);
   const [baseSize, setBaseSize] = useState(() => chatPageSize(0));
   const [dynamicCap, setDynamicCap] = useState<{ scope: string; size: number }>({ scope, size: 0 });
   const [metricsTick, setMetricsTick] = useState(0);
@@ -147,6 +152,7 @@ export function useChatWindow(
   }, [scope, index, held, slots, request, atBottom, size, matchId, metricsTick]);
 
   useLayoutEffect(() => {
+    pendingShiftKeyRef.current = null;
     committed.current = { scope, matchId, first: slots[page.first]?.key, applied: request };
     const el = scrollRef.current;
     if (!visible || !el || el.clientHeight <= 0) return;
@@ -164,13 +170,24 @@ export function useChatWindow(
     );
     if (mountedHeight > 0) state.mountedHeight = mountedHeight;
 
-    // Dynamically expand window row count when compact rows leave mounted height < 2.5 * vh.
-    const nextDynamic = computeDynamicChatWindowSize(
-      size,
-      page.end - page.first,
-      slots.length,
-      mountedHeight,
-      el.clientHeight,
+    // Dynamically expand window row count so rapid flings keep >= 3.5*vh pre-mounted above/below.
+    const nextDynamic = Math.max(
+      computeDynamicChatWindowSize(
+        size,
+        page.end - page.first,
+        slots.length,
+        mountedHeight,
+        el.clientHeight,
+      ),
+      computePrefetchChatWindowSize(
+        size,
+        page.end - page.first,
+        slots.length,
+        mountedHeight,
+        el.clientHeight,
+        CHAT_WINDOW_GAP_PX,
+        CHAT_WINDOW_MAX_DYNAMIC_ROWS,
+      ),
     );
     if (nextDynamic > size) {
       setDynamicCap({ scope, size: nextDynamic });
@@ -218,8 +235,12 @@ export function useChatWindow(
     });
     const slot = slots[next];
     if (!slot || next === page.first) return;
+    if (!isSpacerIntersectingViewport(viewport, beforeRect, afterRect) && pendingShiftKeyRef.current === slot.key) {
+      return;
+    }
 
     const spacerVisible = isSpacerIntersectingViewport(viewport, beforeRect, afterRect);
+    pendingShiftKeyRef.current = slot.key;
     if (spacerVisible) {
       const midpoint = viewport.top + viewport.height / 2;
       const deepJump = Boolean(
@@ -227,7 +248,8 @@ export function useChatWindow(
       );
       flushSync(() => setRequest({ scope, key: slot.key }));
       // If a deep scrollbar jump landed on a spacer whose estimate differed sharply from real
-      // heights, align viewport midpoint onto the newly mounted center row before paint.
+      // heights, align viewport midpoint onto the newly mounted center row before paint and sync
+      // the scroll controller once so zero echo / triple-write occurs.
       if (deepJump && column) {
         const postVp = el.getBoundingClientRect();
         const postBefore = before.current?.getBoundingClientRect();
@@ -241,14 +263,16 @@ export function useChatWindow(
             const desiredTop =
               targetRect.top - postVp.top + el.scrollTop - Math.max(0, (el.clientHeight - targetRect.height) / 2);
             const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
-            el.scrollTop = Math.max(0, Math.min(maxTop, Math.round(desiredTop)));
+            const alignedTop = Math.max(0, Math.min(maxTop, Math.round(desiredTop)));
+            el.scrollTop = alignedTop;
+            onProgrammaticScroll?.(el.scrollTop);
           }
         }
       }
     } else {
       setRequest({ scope, key: slot.key });
     }
-  }, [page, index, size, slots, scope]);
+  }, [page, index, size, slots, scope, onProgrammaticScroll]);
 
   // Preserve the DOM nodes carrying both selection endpoints. Scrolling with
   // a selection must still page into history, including on touch devices.

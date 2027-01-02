@@ -44,6 +44,7 @@ function reconstructWorkerError(raw?: { name?: string; message?: string }): Erro
  */
 export class UnifloJsonWorkerPool {
   private readonly maxWorkers: number;
+  private readonly maxBackgroundWorkers: number;
   private readonly idleMs: number;
   private readonly workerUrl: URL;
   private readonly slots = new Set<PoolSlot>();
@@ -55,6 +56,9 @@ export class UnifloJsonWorkerPool {
 
   constructor(opts?: { maxWorkers?: number; idleMs?: number; workerUrl?: URL }) {
     this.maxWorkers = Math.max(1, Math.floor(opts?.maxWorkers ?? UNIFLO_JSON_WORKER_POOL_MAX));
+    // Reserve at least 1 dedicated worker lane for interactive session.events whenever maxWorkers >= 2
+    // so jumbo background is:sub / usage decodes can never saturate all slots and stall ChatUI reads.
+    this.maxBackgroundWorkers = Math.max(1, this.maxWorkers - 1);
     this.idleMs = Math.max(50, Math.floor(opts?.idleMs ?? UNIFLO_JSON_WORKER_IDLE_MS));
     this.workerUrl = opts?.workerUrl ?? new URL("./unifloJsonWorker.ts", import.meta.url);
   }
@@ -82,7 +86,10 @@ export class UnifloJsonWorkerPool {
 
     return new Promise((resolve, reject) => {
       const task: PendingTask = { id: this.nextId++, buffer, stream, priority, signal, resolve, reject };
-      const slot = this.findIdleSlot() ?? (this.slots.size < this.maxWorkers ? this.spawnSlot() : null);
+      const canRunNow = priority !== "background" || this.activeBackgroundWorkers() < this.maxBackgroundWorkers;
+      const slot = canRunNow
+        ? (this.findIdleSlot() ?? (this.slots.size < this.maxWorkers ? this.spawnSlot() : null))
+        : null;
       if (slot) {
         this.assign(slot, task);
         return;
@@ -190,8 +197,19 @@ export class UnifloJsonWorkerPool {
     slot.onActiveAbort = null;
   }
 
+  private activeBackgroundWorkers(): number {
+    let count = 0;
+    for (const slot of this.slots) {
+      if (slot.busy?.priority === "background") count++;
+    }
+    return count;
+  }
+
   private dequeueNext(): PendingTask | null {
-    const task = this.interactiveQueue.shift() ?? this.backgroundQueue.shift() ?? null;
+    let task: PendingTask | null = this.interactiveQueue.shift() ?? null;
+    if (!task && this.activeBackgroundWorkers() < this.maxBackgroundWorkers) {
+      task = this.backgroundQueue.shift() ?? null;
+    }
     if (!task) return null;
     if (task.onQueuedAbort) { task.signal.removeEventListener("abort", task.onQueuedAbort); task.onQueuedAbort = undefined; }
     task.finishQueueMetric?.();
@@ -210,7 +228,7 @@ export class UnifloJsonWorkerPool {
   }
 
   private pumpQueue(): void {
-    while (this.slots.size < this.maxWorkers && (this.interactiveQueue.length > 0 || this.backgroundQueue.length > 0)) {
+    while (this.slots.size < this.maxWorkers) {
       const next = this.dequeueNext();
       if (!next) break;
       this.assign(this.findIdleSlot() ?? this.spawnSlot(), next);

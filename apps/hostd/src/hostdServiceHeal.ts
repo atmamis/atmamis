@@ -322,6 +322,7 @@ export async function trySelfHealHostdService(
     const uid = deps.uid ?? process.getuid?.();
     let targetLabel: string = SERVICES.hostLaunchd;
     let launchdOwnsPid = false;
+    let anotherLivePidOwned = false;
     if (uid !== undefined) {
       for (const candidate of HOST_LAUNCHD_LABELS) {
         try {
@@ -330,6 +331,9 @@ export async function trySelfHealHostdService(
             targetLabel = candidate;
             launchdOwnsPid = true;
             break;
+          }
+          if (stdout.includes("state = running") && /pid = \d+/.test(stdout)) {
+            anotherLivePidOwned = true;
           }
         } catch {
           // Label not currently loaded in launchd; check next candidate.
@@ -341,12 +345,12 @@ export async function trySelfHealHostdService(
       if (existingLabel) targetLabel = existingLabel;
     }
     const plistPath = join(agentsDir, `${targetLabel}.plist`);
+    let plistAlreadyHealthy = false;
     if (existsSync(plistPath)) {
       const existing = readFileSync(plistPath, "utf8");
       if (plistHasCurrentEntryAndKeepAlive(existing, cliPath, safety.resolvedRoot)) {
-        return { repaired: false, reason: "plist already healthy", serviceId: targetLabel, serviceFile: plistPath };
-      }
-      if (!launchdOwnsPid && !fileBelongsToInstallRootOrBrand(existing, root, safety.resolvedRoot)) {
+        plistAlreadyHealthy = true;
+      } else if (!launchdOwnsPid && !fileBelongsToInstallRootOrBrand(existing, root, safety.resolvedRoot)) {
         return {
           repaired: false,
           reason: "existing plist points outside managed install root",
@@ -355,20 +359,54 @@ export async function trySelfHealHostdService(
         };
       }
     }
-    const logDir = join(home, "Library", "Logs", "herdr-pocket");
-    mkdirSync(logDir, { recursive: true });
-    const plistContent = renderLaunchdPlist({
-      label: targetLabel,
-      nodePath: execPath,
-      cliPath,
-      home,
-      pathEnv,
-      logFile: join(logDir, "hostd.log"),
-    });
-    writeFileAtomic(plistPath, plistContent);
+    if (!plistAlreadyHealthy) {
+      const logDir = join(home, "Library", "Logs", "herdr-pocket");
+      mkdirSync(logDir, { recursive: true });
+      const plistContent = renderLaunchdPlist({
+        label: targetLabel,
+        nodePath: execPath,
+        cliPath,
+        home,
+        pathEnv,
+        logFile: join(logDir, "hostd.log"),
+      });
+      writeFileAtomic(plistPath, plistContent);
+    }
+    let bootstrapped = false;
+    if (!launchdOwnsPid && !anotherLivePidOwned && uid !== undefined) {
+      const domain = `gui/${uid}`;
+      const serviceTarget = `${domain}/${targetLabel}`;
+      try {
+        await run("launchctl", ["enable", serviceTarget], cmdOpts);
+      } catch {
+        // Non-fatal: label may already be enabled or older launchctl may not need it.
+      }
+      try {
+        await run("launchctl", ["bootstrap", domain, plistPath], cmdOpts);
+        bootstrapped = true;
+      } catch {
+        // Stale unloaded registration can block bootstrap (e.g. error 5/37): safely bootout once and retry.
+        try {
+          await run("launchctl", ["bootout", serviceTarget], cmdOpts).catch(() => {});
+          await run("launchctl", ["bootstrap", domain, plistPath], cmdOpts);
+          bootstrapped = true;
+        } catch {
+          // Non-fatal: plist is still repaired on disk.
+        }
+      }
+    }
+    if (plistAlreadyHealthy && !bootstrapped) {
+      return { repaired: false, reason: "plist already healthy", serviceId: targetLabel, serviceFile: plistPath };
+    }
     return {
       repaired: true,
-      reason: launchdOwnsPid ? "repaired active LaunchAgent plist" : "repaired LaunchAgent plist on disk",
+      reason: launchdOwnsPid
+        ? "repaired active LaunchAgent plist"
+        : bootstrapped
+          ? plistAlreadyHealthy
+            ? "bootstrapped LaunchAgent service"
+            : "repaired and bootstrapped LaunchAgent"
+          : "repaired LaunchAgent plist on disk",
       serviceId: targetLabel,
       serviceFile: plistPath,
     };
@@ -402,12 +440,12 @@ export async function trySelfHealHostdService(
     if (existingUnit) targetUnit = existingUnit;
   }
   const unitPath = join(unitDir, targetUnit);
+  let unitAlreadyHealthy = false;
   if (existsSync(unitPath)) {
     const existing = readFileSync(unitPath, "utf8");
     if (systemdUnitHasCurrentEntry(existing, cliPath, safety.resolvedRoot)) {
-      return { repaired: false, reason: "systemd unit already healthy", serviceId: targetUnit, serviceFile: unitPath };
-    }
-    if (!systemdOwnsPid && !fileBelongsToInstallRootOrBrand(existing, root, safety.resolvedRoot)) {
+      unitAlreadyHealthy = true;
+    } else if (!systemdOwnsPid && !fileBelongsToInstallRootOrBrand(existing, root, safety.resolvedRoot)) {
       return {
         repaired: false,
         reason: "existing systemd unit points outside managed install root",
@@ -416,16 +454,38 @@ export async function trySelfHealHostdService(
       };
     }
   }
-  const unitContent = renderSystemdUnit({ nodePath: execPath, cliPath, home, pathEnv });
-  writeFileAtomic(unitPath, unitContent);
-  try {
-    await run("systemctl", ["--user", "daemon-reload"], cmdOpts);
-  } catch {
-    // Non-fatal: unit file is repaired on disk even if user dbus is unavailable.
+  if (!unitAlreadyHealthy) {
+    const unitContent = renderSystemdUnit({ nodePath: execPath, cliPath, home, pathEnv });
+    writeFileAtomic(unitPath, unitContent);
+  }
+  let enabled = false;
+  if (!unitAlreadyHealthy || !systemdOwnsPid) {
+    try {
+      await run("systemctl", ["--user", "daemon-reload"], cmdOpts);
+    } catch {
+      // Non-fatal: unit file is repaired on disk even if user dbus is unavailable.
+    }
+    if (!systemdOwnsPid) {
+      try {
+        await run("systemctl", ["--user", "enable", targetUnit], cmdOpts);
+        enabled = true;
+      } catch {
+        // Non-fatal when user dbus is unavailable.
+      }
+    }
+  }
+  if (unitAlreadyHealthy && !enabled) {
+    return { repaired: false, reason: "systemd unit already healthy", serviceId: targetUnit, serviceFile: unitPath };
   }
   return {
     repaired: true,
-    reason: systemdOwnsPid ? "repaired active systemd user unit" : "repaired systemd user unit on disk",
+    reason: systemdOwnsPid
+      ? "repaired active systemd user unit"
+      : enabled
+        ? unitAlreadyHealthy
+          ? "enabled systemd user unit"
+          : "repaired and enabled systemd user unit"
+        : "repaired systemd user unit on disk",
     serviceId: targetUnit,
     serviceFile: unitPath,
   };

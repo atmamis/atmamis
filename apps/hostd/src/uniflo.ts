@@ -34,7 +34,7 @@ import {
   type UsageRow,
 } from "@herdr-pocket/protocol";
 import { AntigravityWorkerIdentity, countAntigravitySwarmWorkersSync } from "./antigravityWorkerIdentity.ts";
-import { HistoryPageCoalescer } from "./unifloHistoryCoalesce.ts";
+import { AntigravitySwarmCountAsyncCache, BoundedHistoryPageCoalescer, type ByteTrackedEventsCacheEntry, deleteByteBoundedEventsCachePrefix, isLoopbackBaseUrl, LiveRootSessionIndex, putByteBoundedEventsCache } from "./hostPublishFast.ts";
 import { SessionUsageSwrCache } from "./usagePerformanceHelpers.ts";
 import { readJsonlHeadThinkingFromFd } from "./jsonlHeadThinking.ts";
 import { MissingSessionRevisions, SessionLineage, type LineageGrant, SupersededSessionRead, matchExactSessionStarts, strictlyIncreasingStarts } from "./sessionReadPolicy.ts";
@@ -1712,15 +1712,11 @@ export class UnifloAdapter {
   private recentModelsCache = new Map<string, { at: number; models: string[] }>();
   private recentModelsInflight = new Map<string, Promise<string[]>>();
   /** Bounded hot-read cache + single-flight map + epoch guard for `events()` (invalidated instantly on SSE). */
-  private eventsCache = new Map<
-    string,
-    {
-      at: number;
-      limit: number;
-      result: { events: ConvEvent[]; more: boolean; nextBefore: string | null };
-      history?: { token: symbol; revision?: string };
-    }
-  >();
+  private eventsCache = new Map<string, ByteTrackedEventsCacheEntry>();
+  private eventsCacheBytes = 0;
+  private readonly rootSessionIndex = new LiveRootSessionIndex<UnifloSession>();
+  private readonly swarmCountCache = new AntigravitySwarmCountAsyncCache();
+  private readonly isLocalBase: boolean;
   private eventsFlights = new UnifloEventsFlightCoordinator<{ events: ConvEvent[]; more: boolean; nextBefore: string | null }>();
   private childrenToolEpoch = new Map<string, number>();
   /** Bounded per-`sessionKey` consecutive 5xx/timeout failure cooldown backoff preventing retry storms. */
@@ -1728,8 +1724,8 @@ export class UnifloAdapter {
     string,
     { consecutive: number; cooldownUntil: number; lastError: string }
   >();
-  /** Separate LRU cache & single-flight map for immutable `before` history pages (survives live SSE head ticks). */
-  private readonly historyCoalescer = new HistoryPageCoalescer(HISTORY_EVENTS_CACHE_MAX);
+  /** Separate byte-budgeted LRU cache & single-flight map for immutable `before` history pages. */
+  private readonly historyCoalescer = new BoundedHistoryPageCoalescer(HISTORY_EVENTS_CACHE_MAX);
   requestTimeoutMs = UNIFLO_GET_TIMEOUT_MS;
   eventsFailureCooldownBaseMs = EVENTS_FAILURE_COOLDOWN_BASE_MS;
   staleIfErrorMaxAgeMs = UNIFLO_EVENTS_STALE_IF_ERROR_MAX_AGE_MS;
@@ -1755,6 +1751,7 @@ export class UnifloAdapter {
   constructor(base = process.env.UNIFLO_URL ?? "http://127.0.0.1:7311", token = process.env.UNIFLO_TOKEN) {
     this.base = base.replace(/\/+$/, "");
     this.token = token;
+    this.isLocalBase = isLoopbackBaseUrl(this.base);
   }
 
   /** Optional hooks for `/v1/stream` disconnect recovery and adaptive off-thread JSON parse threshold. */
@@ -1858,6 +1855,8 @@ export class UnifloAdapter {
     this.ancestry.clear();
     this.lineage.clear();
     this.eventsCache.clear();
+    this.eventsCacheBytes = 0;
+    this.swarmCountCache.clear();
     this.eventsFlights.clear();
     this.childrenToolEpoch.clear();
     this.eventsFailureState.clear();
@@ -2057,9 +2056,7 @@ export class UnifloAdapter {
       }
     }
     const prefix = `${sessionKey}\0`;
-    for (const k of [...this.eventsCache.keys()]) {
-      if (k.startsWith(prefix)) this.eventsCache.delete(k);
-    }
+    this.eventsCacheBytes = deleteByteBoundedEventsCachePrefix(this.eventsCache, prefix, this.eventsCacheBytes);
     this.eventsFlights.deleteSession(sessionKey);
     this.eventsFailureState.delete(sessionKey);
   }
@@ -2227,6 +2224,7 @@ export class UnifloAdapter {
       // Broadcast ring buffer dropped frames: invalidate hot caches & refresh sessions/streams cleanly.
       this.globalEventsEpoch = ++this.nextEventsEpoch;
       this.eventsCache.clear();
+      this.eventsCacheBytes = 0;
       this.eventsResilience.clear();
       this.recentCommandBySession.clear();
       this.ancestry.clear();
@@ -2515,26 +2513,14 @@ export class UnifloAdapter {
   private applyLiveSession(s: UnifloSession): void {
     if (!this.missing.accept(s)) return;
     this.namedWait.clear(s.key);
-    if (s.parent && this.sessions.some(x => x.key === s.key)) this.sessions = this.sessions.filter(x => x.key !== s.key);
+    if (s.parent) this.rootSessionIndex.remove(this.sessions, s.key);
     this.known.set(s.key, sessionSig(s));
     let changed = this.recordChildSession(s);
     let isNewRoot = false;
     if (!s.parent) {
-      const existingIdx = this.sessions.findIndex((x) => x.key === s.key);
-      isNewRoot = existingIdx < 0;
-      const prevEntrySig = existingIdx >= 0 ? this.liveSessionSig(this.sessions[existingIdx]!) : null;
-      const nextEntrySig = this.liveSessionSig(s);
-      if (prevEntrySig !== nextEntrySig) changed = true;
-
-      const next = this.sessions.filter((x) => x.key !== s.key);
-      let idx = next.findIndex((x) => s.updated_at >= x.updated_at);
-      if (idx < 0) idx = next.length;
-      if (idx < 300) {
-        next.splice(idx, 0, s);
-        if (next.length > 300) next.length = 300;
-        if (idx !== existingIdx) changed = true;
-      }
-      this.sessions = next;
+      const up = this.rootSessionIndex.upsert(this.sessions, s, 300);
+      isNewRoot = up.isNewRoot;
+      if (up.moved || (up.prevSession ? this.liveSessionSig(up.prevSession) : null) !== this.liveSessionSig(s)) changed = true;
       this.liveRootsByKey.delete(s.key);
       if (this.liveRootsByKey.size >= 64) { const oldest = this.liveRootsByKey.keys().next().value; if (oldest !== undefined) this.liveRootsByKey.delete(oldest); }
       this.liveRootsByKey.set(s.key, { session: s, seq: ++this.liveRootSeq });
@@ -2616,6 +2602,7 @@ export class UnifloAdapter {
       const previousRoots = this.sessions;
       let previousCounts = this.childCounts;
       this.sessions = roots;
+      this.rootSessionIndex.sync(roots);
 
       const nextKnown = new Map<string, string>();
       for (const s of roots) {
@@ -3441,7 +3428,7 @@ export class UnifloAdapter {
         contextLimit: typeof s.usage?.context_limit === "number" ? s.usage.context_limit : undefined,
         ...(cacheHitPct !== undefined ? { cacheHitPct } : {}),
         subagents: kids?.[0], subagentsWorking: kids?.[1],
-        ...(kids?.[0] && ["127.0.0.1", "localhost", "[::1]"].includes(new URL(this.base).hostname) ? (() => { const sw = countAntigravitySwarmWorkersSync(s.key, s.source ? resolveTranscriptPath(s.source) : undefined, this.childByParent); return sw ? { swarmWorkers: sw[0], swarmWorkersWorking: sw[1] } : {}; })() : {}),
+        ...(kids?.[0] && this.isLocalBase ? (() => { const src = s.source ? resolveTranscriptPath(s.source) : undefined; const sw = this.asyncTranscriptMeta ? this.swarmCountCache.peekAndRefresh(s.key, src, this.childByParent, () => this.onChange()) : countAntigravitySwarmWorkersSync(s.key, src, this.childByParent); return sw ? { swarmWorkers: sw[0], swarmWorkersWorking: sw[1] } : {}; })() : {}),
         ...(failedKids > 0 ? { subagentsFailed: failedKids, warningNote: `有 ${failedKids} 个子任务失败` } : {}),
         updatedAt: Math.max(a.updatedAt, s.updated_at),
       };
@@ -3982,13 +3969,13 @@ export class UnifloAdapter {
       (known ? known === parent : !this.sessions.some(s => s.key === child.key && !s.parent));
   }
 
-  async classifySubSession(parentKey: string, subKey: string) { if (!parentKey.startsWith("antigravity:") || !subKey.startsWith("antigravity:") || !["127.0.0.1", "localhost", "[::1]"].includes(new URL(this.base).hostname)) return null; return this.workerIdentities.classifyChild(parentKey, subKey, async () => { const s = await this.sessionSourcePath(parentKey).catch(() => undefined); return s ? resolveTranscriptPath(s) : undefined; }); }
+  async classifySubSession(parentKey: string, subKey: string) { if (!parentKey.startsWith("antigravity:") || !subKey.startsWith("antigravity:") || !this.isLocalBase) return null; return this.workerIdentities.classifyChild(parentKey, subKey, async () => { const s = await this.sessionSourcePath(parentKey).catch(() => undefined); return s ? resolveTranscriptPath(s) : undefined; }); }
   async children(parentKey: string): Promise<SubSession[]> {
     if (this.missing.has(parentKey)) return [];
     const convert = (rows: UnifloSession[]) => this.workerIdentities.enrich(parentKey,
       rows.filter(s => this.allowsListedChild(parentKey, s)).slice(0, CHILDREN_RESULT_LIMIT).map(s => this.toSubSession(s, parentKey)),
       path => this.get(path, "background"), async () => {
-        if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(this.base).hostname)) return;
+        if (!this.isLocalBase) return;
         const source = await this.sessionSourcePath(parentKey);
         return source ? resolveTranscriptPath(source) : undefined;
       });
@@ -4034,7 +4021,7 @@ export class UnifloAdapter {
     const entry = this.eventsCache.get(cacheKey);
     if (!entry || entry.result.events !== events) return;
     let revision: string | undefined;
-    if (key.startsWith("codex:") && ["127.0.0.1", "localhost", "[::1]"].includes(new URL(this.base).hostname)) {
+    if (key.startsWith("codex:") && this.isLocalBase) {
       // Use known metadata only. Never add a session-detail RPC to the read path.
       const source = this.sessions.find(s => s.key === key)?.source ?? this.named.get(key)?.source;
       const path = source && resolveTranscriptPath(source);
@@ -4213,14 +4200,10 @@ export class UnifloAdapter {
             return ev.id === old.id && ev.pos === old.pos && ev.ts === old.ts && ev.kind === old.kind;
           }) ? previous.history : undefined;
         const cachedAt = Date.now();
-        this.eventsCache.delete(cacheKey);
-        this.eventsCache.set(cacheKey, { at: cachedAt, limit: clampedLimit, result, history });
+        this.eventsCacheBytes = putByteBoundedEventsCache(
+          this.eventsCache, cacheKey, { at: cachedAt, limit: clampedLimit, result, history }, this.eventsCacheBytes, UNIFLO_EVENTS_CACHE_MAX_ENTRIES,
+        );
         this.eventsResilience.recordSuccess(sessionKey, clampedLimit, result, cachedAt);
-        while (this.eventsCache.size > UNIFLO_EVENTS_CACHE_MAX_ENTRIES) {
-          const oldest = this.eventsCache.keys().next().value;
-          if (oldest === undefined) break;
-          this.eventsCache.delete(oldest);
-        }
       }
       return result;
     };

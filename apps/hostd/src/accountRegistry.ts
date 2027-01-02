@@ -260,14 +260,23 @@ function defaultAbortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
 }
 
 function computePrimaryQuotaMetrics(bars: readonly AgentQuotaBar[]): {
+  allBars: AgentQuotaBar[];
   primaryBars: AgentQuotaBar[];
   primaryRemainPct?: number;
   primaryResetAt?: number;
   status: RegisteredAccountStatus;
 } {
-  const primaryBars = bars.filter(isPrimaryQuotaBar);
+  const primaryBars: AgentQuotaBar[] = [];
+  const secondaryBars: AgentQuotaBar[] = [];
+  for (const bar of bars) {
+    const primary = isPrimaryQuotaBar(bar);
+    const tagged: AgentQuotaBar = { ...bar, focusTier: bar.focusTier ?? (primary ? "primary" : "secondary") };
+    if (primary) primaryBars.push(tagged);
+    else secondaryBars.push(tagged);
+  }
+  const allBars = [...primaryBars, ...secondaryBars];
   if (primaryBars.length === 0) {
-    return { primaryBars: [], status: "unprobed" };
+    return { allBars, primaryBars: [], status: "unprobed" };
   }
   let minRemain = PCT_MAX;
   let earliestReset: number | undefined;
@@ -291,6 +300,7 @@ function computePrimaryQuotaMetrics(bars: readonly AgentQuotaBar[]): {
     minRemain <= 0 ? (primaryResetAt !== undefined ? "cooldown" : "exhausted") : "ok";
 
   return {
+    allBars,
     primaryBars,
     primaryRemainPct: minRemain,
     ...(primaryResetAt !== undefined ? { primaryResetAt } : {}),
@@ -945,7 +955,7 @@ export class AccountRegistryManager {
         rec.statusNote = "额度接口限流中，已暂停待命探测";
       } else if (res.bars.length > 0) {
         const metrics = computePrimaryQuotaMetrics(res.bars);
-        rec.quotaBars = metrics.primaryBars; rec.primaryRemainPct = metrics.primaryRemainPct;
+        rec.quotaBars = metrics.allBars; rec.primaryRemainPct = metrics.primaryRemainPct;
         if (metrics.primaryResetAt !== undefined) rec.primaryResetAt = metrics.primaryResetAt; else delete rec.primaryResetAt;
         rec.status = metrics.status; delete rec.statusNote; delete rec.retryAfterUntilMs;
       }
@@ -994,7 +1004,7 @@ export class AccountRegistryManager {
     }
     const metrics = computePrimaryQuotaMetrics(bars);
     if (metrics.primaryBars.length === 0) return;
-    rec.quotaBars = metrics.primaryBars; rec.primaryRemainPct = metrics.primaryRemainPct;
+    rec.quotaBars = metrics.allBars; rec.primaryRemainPct = metrics.primaryRemainPct;
     if (metrics.primaryResetAt !== undefined) rec.primaryResetAt = metrics.primaryResetAt;
     rec.status = metrics.status; rec.lastProbedAt = nowMs;
     delete rec.statusNote; delete rec.retryAfterUntilMs;
@@ -1318,7 +1328,7 @@ export class AccountRegistryManager {
 
             if (res.bars.length > 0) {
               const metrics = computePrimaryQuotaMetrics(res.bars);
-              rec.quotaBars = metrics.primaryBars;
+              rec.quotaBars = metrics.allBars;
               rec.primaryRemainPct = metrics.primaryRemainPct;
               if (metrics.primaryResetAt !== undefined) rec.primaryResetAt = metrics.primaryResetAt;
               else delete rec.primaryResetAt;

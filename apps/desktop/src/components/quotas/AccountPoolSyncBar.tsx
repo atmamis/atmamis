@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { PocketButton, PocketIconButton } from "../PocketUI";
+import { useLegacyRevealUnsupportedHosts } from "../../lib/accountPoolSyncClient";
 import type { SwitchActionReceipt } from "../../lib/accountRecoveryClient";
 
 export interface AccountPoolSyncBarProps {
@@ -28,6 +29,7 @@ export interface AccountPoolSyncBarProps {
   deduping: boolean;
   syncingPool: boolean;
   hasAnyRevealedEmail: boolean;
+  legacyRevealHostNames?: readonly string[];
   onTogglePrivacyMask: () => void;
   onDedupAll: () => void;
   onSyncPoolAll: () => void;
@@ -41,16 +43,25 @@ export function AccountPoolSyncBar({
   deduping,
   syncingPool,
   hasAnyRevealedEmail,
+  legacyRevealHostNames,
   onTogglePrivacyMask,
   onDedupAll,
   onSyncPoolAll,
 }: AccountPoolSyncBarProps) {
+  const legacyRevealMap = useLegacyRevealUnsupportedHosts();
+  const outdatedHostNames = legacyRevealHostNames ?? [...legacyRevealMap.values()];
   const scopeLabel =
     onlineHostCount > 1
       ? syncedAccountCount > 0
         ? `${onlineHostCount} 台在线 · ${syncedAccountCount} 个账号已跨设备同步`
         : `${onlineHostCount} 台在线 · 支持端到端加密同步`
       : "仅 1 台在线 · 连入多台电脑后可端到端同步";
+  const legacyRevealHintText =
+    outdatedHostNames.length === 1
+      ? `升级「${outdatedHostNames[0]}」后台后可显示完整邮箱`
+      : outdatedHostNames.length > 1
+        ? `升级 ${outdatedHostNames.length} 台旧版后台后可显示完整邮箱`
+        : null;
 
   return (
     <div className="sf-pool-sync-bar" data-testid="quotas-pool-sync-bar">
@@ -59,6 +70,16 @@ export function AccountPoolSyncBar({
           <ShieldCheck size={12.5} aria-hidden="true" />
           <span className="truncate">{scopeLabel}</span>
         </span>
+
+        {!privacyMask && legacyRevealHintText ? (
+          <span
+            className="sf-quota-plan-text truncate"
+            data-testid="quotas-legacy-reveal-hint"
+            title={`${outdatedHostNames.join("、")} 的后台版本较旧，请先在「更新」页升级至最新版后自动显示完整邮箱`}
+          >
+            {legacyRevealHintText}
+          </span>
+        ) : null}
 
         {duplicateSlotCount > 0 ? (
           <div className="sf-pool-dedup-pill" data-testid="quotas-dedup-banner" role="status">
@@ -86,10 +107,10 @@ export function AccountPoolSyncBar({
           aria-pressed={privacyMask}
           title={
             privacyMask
-              ? "已开启隐私遮罩（截图安全），点击恢复显示本人明文邮箱"
+              ? "已开启隐私遮罩（截图安全），点击恢复显示本人完整邮箱"
               : hasAnyRevealedEmail
-                ? "当前仅在本机内存中显示本人明文邮箱，点击开启隐私遮罩"
-                : "切换隐私遮罩模式（截图或录屏时隐藏明文邮箱）"
+                ? "当前默认在本机内存中显示本人完整邮箱，点击开启隐私遮罩"
+                : "默认显示完整邮箱，点击可开启隐私遮罩（截图或录屏时隐藏邮箱）"
           }
           onClick={onTogglePrivacyMask}
         >

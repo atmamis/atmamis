@@ -8,8 +8,14 @@ import { HotRead } from "./hotRead.ts";
 
 // A visible panel polls every 2–3 seconds. Coalesce bursts without keeping a background sampler alive.
 export const HOST_METRICS_CACHE_MS = 1_000;
-/** CPU delta sampling window (ms) spanning scheduler ticks even on coarse counters. */
+/** CPU delta sampling window (ms) used only on cold starts or stale baselines (>15s). */
 export const HOST_METRICS_CPU_INTERVAL_MS = 200;
+/** Rolling `os.cpus()` baseline validity (ms) so warm polls compute instant CPU deltas with 0ms sleep. */
+export const HOST_METRICS_CPU_BASELINE_MAX_AGE_MS = 15_000;
+/** Slow-changing telemetry TTL (ms) for disks, battery, thermal state, and GPU probes. */
+export const HOST_METRICS_SLOW_TIER_TTL_MS = 12_000;
+/** Moderate TTL (ms) for macOS `sysctl vm.swapusage` which evolves over multi-second timescales. */
+export const HOST_METRICS_SWAP_TTL_MS = 5_000;
 /** Per-subprocess hard timeout (ms) leaving headroom inside the overall sample budget. */
 export const HOST_METRICS_COMMAND_TIMEOUT_MS = 1_500;
 /** Per-probe budget (ms) so slow sub-collectors fail gracefully inside the total sample budget. */
@@ -106,12 +112,7 @@ export function cpuUsage(before: os.CpuInfo[], after: os.CpuInfo[]): number | un
   return total > 0 ? round((100 * (total - idle)) / total) : undefined;
 }
 
-async function disks(
-  s: MetricsSources,
-  workspaces: Workspaces,
-  inspect: (path: string, primary: boolean) => Promise<Volume | null | undefined>,
-  onCollected?: (disk: HostDiskMetrics) => void,
-): Promise<HostDiskMetrics[]> {
+function resolveDiskProbePaths(s: MetricsSources, workspaces: Workspaces): { root: string; windows: boolean; paths: string[] } {
   const windows = s.platform === "win32";
   const root = windows ? win32.parse(s.systemRoot || s.home).root : "/";
   const paths = new Set([root, s.home]);
@@ -119,14 +120,32 @@ async function disks(
     if (paths.size >= MAX_DISKS) break;
     if (dir && (windows ? /^[a-z]:[\\/]/i.test(dir) : posix.isAbsolute(dir))) paths.add(dir);
   }
+  return { root, windows, paths: [...paths] };
+}
+
+async function disks(
+  s: MetricsSources,
+  workspaces: Workspaces,
+  inspect: (path: string, primary: boolean) => Promise<Volume | null | undefined>,
+  onCollected?: (disk: HostDiskMetrics) => void,
+): Promise<{ entries: HostDiskMetrics[]; complete: boolean }> {
+  const { root, windows, paths } = resolveDiskProbePaths(s, workspaces);
   const seen = new Set<string>();
   const result: HostDiskMetrics[] = [];
+  let complete = true;
   // Probe serially: a disconnected filesystem must not occupy the whole libuv thread pool.
   for (const dir of paths) {
     if (windows && !/^[a-z]:[\\/]/i.test(dir)) continue;
     const volume = await inspect(dir, dir === root);
-    if (volume === null) break; // Budget exhausted or a previous call is still stuck.
-    if (!volume || seen.has(volume.device)) continue;
+    if (volume === null) {
+      complete = false;
+      break; // Budget exhausted or a previous call is still stuck.
+    }
+    if (!volume) {
+      complete = false;
+      continue;
+    }
+    if (seen.has(volume.device)) continue;
     const { bsize, blocks, bfree, bavail } = volume;
     if (!(
       bsize > 0 &&
@@ -157,7 +176,7 @@ async function disks(
     result.push(entry);
     onCollected?.(entry);
   }
-  return result;
+  return { entries: result, complete };
 }
 
 async function gpus(s: MetricsSources): Promise<HostGpuMetrics[]> {
@@ -274,17 +293,53 @@ function macBytes(raw: string) {
   const exponent = ["", "K", "M", "G", "T"].indexOf(match[2]!.toUpperCase());
   return Math.round(Number(match[1]) * 1024 ** exponent);
 }
+/**
+ * Parses native macOS `/usr/bin/pmset -g therm` output (~7ms vs ~46ms ObjC osascript bridge)
+ * into normalized thermal severity. Returns `undefined` for empty or unrecognized output so
+ * callers can gracefully fall back to `NSProcessInfo.thermalState`.
+ */
+export function parseMacPmsetThermal(output: string): HostMetrics["thermalState"] | undefined {
+  if (!output) return undefined;
+  const speedLimit = numeric(/\bCPU_Speed_Limit\s*=\s*(\d+)/i.exec(output)?.[1]);
+  const thermalLevel = numeric(/\bThermal_Level\s*=\s*(\d+)/i.exec(output)?.[1]);
+  const levels = ["nominal", "fair", "serious", "critical"] as const;
+  let rank = -1;
+  if (speedLimit !== undefined) {
+    rank = Math.max(rank, speedLimit <= 40 ? 3 : speedLimit <= 70 ? 2 : speedLimit < 100 ? 1 : 0);
+  }
+  if (thermalLevel !== undefined) {
+    rank = Math.max(rank, thermalLevel >= 3 ? 3 : thermalLevel === 2 ? 2 : thermalLevel === 1 ? 1 : 0);
+  }
+  if (rank >= 0) return levels[rank];
+  if (/\bno\s+thermal\s+warning\s+level\b/i.test(output)) return "nominal";
+  return undefined;
+}
+
+interface MacTierCaches {
+  now: number;
+  swap: { at: number; total?: number; used?: number } | null;
+  batt: { at: number; pct?: number } | null;
+  thermal: { at: number; state?: HostMetrics["thermalState"] } | null;
+  onSwap: (total?: number, used?: number) => void;
+  onBatt: (pct?: number) => void;
+  onThermal: (state?: HostMetrics["thermalState"]) => void;
+}
+
 async function macInfo(
   s: MetricsSources,
   runProbe?: <T>(key: string, collect: () => Promise<T>, fallback: T) => Promise<T>,
   partialOut?: PlatformInfo,
+  tier?: MacTierCaches,
 ): Promise<PlatformInfo> {
   const out: PlatformInfo = partialOut ?? { temperatures: [] };
   const runCmd = (key: string, cmd: string, ...args: string[]) => {
     const exec = () => s.run(cmd, args).catch(() => "");
     return runProbe ? runProbe(key, exec, "") : exec();
   };
-  await Promise.all([
+  const isFresh = (entry: { at: number } | null | undefined, ttlMs: number) =>
+    Boolean(tier && entry && tier.now >= entry.at && tier.now - entry.at < ttlMs);
+
+  const tasks: Promise<void>[] = [
     runCmd("mac:vm_stat", "/usr/bin/vm_stat").then((memory) => {
       // Inactive pages are reclaimable. vm_stat's free counter already includes speculative pages.
       const size = numeric(/page size of (\d+) bytes/.exec(memory)?.[1]);
@@ -292,24 +347,63 @@ async function macInfo(
       const inactive = numeric(/Pages inactive:\s*(\d+)/.exec(memory)?.[1]);
       if (size && free !== undefined && inactive !== undefined) out.availableBytes = size * (free + inactive);
     }),
-    runCmd("mac:swap", "/usr/sbin/sysctl", "-n", "vm.swapusage").then((usage) => {
-      swap(out, macBytes(/total\s*=\s*(\S+)/.exec(usage)?.[1] ?? ""), macBytes(/used\s*=\s*(\S+)/.exec(usage)?.[1] ?? ""));
-    }),
-    runCmd("mac:batt", "/usr/bin/pmset", "-g", "batt").then((battery) => {
-      const pct = percent(numeric(/\b(\d+)%/.exec(battery)?.[1]));
-      if (pct !== undefined) out.batteryPct = pct;
-    }),
-    runCmd(
-      "mac:thermal",
-      "/usr/bin/osascript",
-      "-l",
-      "JavaScript",
-      "-e",
-      'ObjC.import("Foundation"); String($.NSProcessInfo.processInfo.thermalState)',
-    ).then((thermal) => {
-      if (/^[0-3]$/.test(thermal.trim())) out.thermalState = ["nominal", "fair", "serious", "critical"][Number(thermal)];
-    }),
-  ]);
+  ];
+
+  if (isFresh(tier?.swap, HOST_METRICS_SWAP_TTL_MS)) {
+    swap(out, tier!.swap!.total, tier!.swap!.used);
+  } else {
+    tasks.push(
+      runCmd("mac:swap", "/usr/sbin/sysctl", "-n", "vm.swapusage").then((usage) => {
+        const total = macBytes(/total\s*=\s*(\S+)/.exec(usage)?.[1] ?? "");
+        const used = macBytes(/used\s*=\s*(\S+)/.exec(usage)?.[1] ?? "");
+        swap(out, total, used);
+        if (total !== undefined && used !== undefined) tier?.onSwap(total, used);
+      }),
+    );
+  }
+
+  if (isFresh(tier?.batt, HOST_METRICS_SLOW_TIER_TTL_MS)) {
+    if (tier!.batt!.pct !== undefined) out.batteryPct = tier!.batt!.pct;
+  } else {
+    tasks.push(
+      runCmd("mac:batt", "/usr/bin/pmset", "-g", "batt").then((battery) => {
+        const pct = percent(numeric(/\b(\d+)%/.exec(battery)?.[1]));
+        if (pct !== undefined) out.batteryPct = pct;
+        if (battery) tier?.onBatt(pct);
+      }),
+    );
+  }
+
+  if (isFresh(tier?.thermal, HOST_METRICS_SLOW_TIER_TTL_MS)) {
+    if (tier!.thermal!.state) out.thermalState = tier!.thermal!.state;
+  } else {
+    tasks.push(
+      (async () => {
+        const pmsetTherm = await runCmd("mac:thermal_pmset", "/usr/bin/pmset", "-g", "therm");
+        const parsed = parseMacPmsetThermal(pmsetTherm);
+        if (parsed) {
+          out.thermalState = parsed;
+          tier?.onThermal(parsed);
+          return;
+        }
+        const thermal = await runCmd(
+          "mac:thermal",
+          "/usr/bin/osascript",
+          "-l",
+          "JavaScript",
+          "-e",
+          'ObjC.import("Foundation"); String($.NSProcessInfo.processInfo.thermalState)',
+        );
+        if (/^[0-3]$/.test(thermal.trim())) {
+          const state = ["nominal", "fair", "serious", "critical"][Number(thermal)] as HostMetrics["thermalState"];
+          out.thermalState = state;
+          tier?.onThermal(state);
+        }
+      })(),
+    );
+  }
+
+  await Promise.all(tasks);
   return out;
 }
 
@@ -357,6 +451,14 @@ export class HostMetricsSampler {
   private readonly active = new Set<string>();
   private readonly source: MetricsSources;
   private readonly totalBudgetMs: number;
+  private prevCpus: os.CpuInfo[] | null = null;
+  private prevCpusAt = -Infinity;
+  private prevCpuUsagePct?: number;
+  private diskCache: { key: string; at: number; value: HostDiskMetrics[] } | null = null;
+  private gpuCache: { at: number; value: HostGpuMetrics[] } | null = null;
+  private macSwapCache: { at: number; total?: number; used?: number } | null = null;
+  private macBattCache: { at: number; pct?: number } | null = null;
+  private macThermalCache: { at: number; state?: HostMetrics["thermalState"] } | null = null;
   constructor(overrides?: Partial<MetricsSources>, opts?: { totalBudgetMs?: number }) {
     this.source = overrides ? { ...sources, ...overrides } : sources;
     this.totalBudgetMs = Math.max(100, opts?.totalBudgetMs ?? HOST_METRICS_TOTAL_BUDGET_MS);
@@ -400,44 +502,121 @@ export class HostMetricsSampler {
     let graphics: HostGpuMetrics[] = [];
     const partialInfo: PlatformInfo = { temperatures: [] };
 
-    const cpuTask = s
-      .wait(CPU_INTERVAL_MS)
-      .then(() => {
-        if (!settled) latest = s.cpus();
-      })
-      .catch(() => {});
+    // Use rolling `os.cpus()` baseline when recent (<= 15s) to skip the 200ms sleep completely on warm polls.
+    const hasFreshCpuBaseline = Boolean(
+      this.prevCpus &&
+        sampleStartedAt >= this.prevCpusAt &&
+        sampleStartedAt - this.prevCpusAt <= HOST_METRICS_CPU_BASELINE_MAX_AGE_MS,
+    );
+    const rollingCpuUsage = hasFreshCpuBaseline ? cpuUsage(this.prevCpus!, initial) : undefined;
+    // If two warm reads occur inside the same OS tick jiffy (delta=0), reuse the last fresh %
+    // without overwriting `prevCpus` so the next tick accumulates a real delta, avoiding a 200ms stall.
+    const warmCpuUsage =
+      rollingCpuUsage !== undefined
+        ? rollingCpuUsage
+        : hasFreshCpuBaseline && this.prevCpuUsagePct !== undefined
+          ? this.prevCpuUsagePct
+          : undefined;
+    const cpuTask =
+      warmCpuUsage !== undefined
+        ? Promise.resolve().then(() => {
+            if (rollingCpuUsage !== undefined) {
+              this.prevCpus = initial;
+              this.prevCpusAt = sampleStartedAt;
+              this.prevCpuUsagePct = rollingCpuUsage;
+            }
+          })
+        : s
+            .wait(CPU_INTERVAL_MS)
+            .then(() => {
+              if (!settled) {
+                latest = s.cpus();
+                this.prevCpus = latest;
+                this.prevCpusAt = performance.now();
+                const freshPct = cpuUsage(initial, latest);
+                if (freshPct !== undefined) this.prevCpuUsagePct = freshPct;
+              }
+            })
+            .catch(() => {});
 
+    const diskKey = resolveDiskProbePaths(s, workspaces).paths.join("\0");
+    const diskCacheFresh = Boolean(
+      this.diskCache &&
+        this.diskCache.key === diskKey &&
+        sampleStartedAt >= this.diskCache.at &&
+        sampleStartedAt - this.diskCache.at < HOST_METRICS_SLOW_TIER_TTL_MS,
+    );
     const diskDeadline = sampleStartedAt + probeBudgetMs;
-    const disksTask = disks(
-      s,
-      workspaces,
-      (path, primary) =>
-        this.probe(
-          primary ? "root" : "secondary",
-          () => s.disk(path).catch(() => undefined),
-          null,
-          Math.min(diskDeadline - performance.now(), remainingBudgetMs()),
-        ),
-      (disk) => {
-        if (!settled) volumes.push(disk);
-      },
-    ).catch(() => {});
+    const disksTask = diskCacheFresh
+      ? Promise.resolve().then(() => {
+          volumes = this.diskCache!.value.map((v) => ({ ...v }));
+        })
+      : disks(
+          s,
+          workspaces,
+          (path, primary) =>
+            this.probe(
+              primary ? "root" : "secondary",
+              () => s.disk(path).catch(() => undefined),
+              null,
+              Math.min(diskDeadline - performance.now(), remainingBudgetMs()),
+            ),
+          (disk) => {
+            if (!settled) volumes.push(disk);
+          },
+        )
+          .then(({ entries, complete }) => {
+            if (!settled && complete && entries.length > 0) {
+              this.diskCache = { key: diskKey, at: sampleStartedAt, value: entries.map((v) => ({ ...v })) };
+            }
+          })
+          .catch(() => {});
 
-    const gpuTask = this.probe("gpu", () => gpus(s), [], Math.min(probeBudgetMs, remainingBudgetMs()))
-      .then((res) => {
-        if (!settled) graphics = res;
-      })
-      .catch(() => {});
+    // Apple macOS does not ship nvidia-smi; skip the failing fork unconditionally on darwin.
+    const gpuCacheFresh = Boolean(
+      this.gpuCache &&
+        sampleStartedAt >= this.gpuCache.at &&
+        sampleStartedAt - this.gpuCache.at < HOST_METRICS_SLOW_TIER_TTL_MS,
+    );
+    const gpuTask =
+      s.platform === "darwin"
+        ? Promise.resolve()
+        : gpuCacheFresh
+          ? Promise.resolve().then(() => {
+              graphics = this.gpuCache!.value.map((g) => ({ ...g }));
+            })
+          : this.probe<HostGpuMetrics[] | null>("gpu", () => gpus(s), null, Math.min(probeBudgetMs, remainingBudgetMs()))
+              .then((res) => {
+                if (!settled && res !== null) {
+                  graphics = res;
+                  this.gpuCache = { at: sampleStartedAt, value: res.map((g) => ({ ...g })) };
+                }
+              })
+              .catch(() => {});
 
     const infoTask = (async () => {
       if (s.platform === "darwin") {
-        // Collect each macOS command independently so a slow osascript thermal probe never discards
-        // vm_stat/sysctl/pmset metrics or stalls the sample past the overall wall-clock budget.
+        // Collect each macOS command independently with tiered TTLs (vm_stat 1s, swap 5s, batt/thermal 12s).
         await macInfo(
           s,
           (key, collect, fallback) =>
             this.probe(key, collect, fallback, Math.min(probeBudgetMs, remainingBudgetMs())),
           partialInfo,
+          {
+            now: sampleStartedAt,
+            swap: this.macSwapCache,
+            batt: this.macBattCache,
+            thermal: this.macThermalCache,
+            onSwap: (total, used) => {
+              if (!settled) this.macSwapCache = { at: sampleStartedAt, total, used };
+            },
+            onBatt: (pct) => {
+              if (!settled) this.macBattCache = { at: sampleStartedAt, pct };
+            },
+            onThermal: (state) => {
+              if (!settled && state) this.macThermalCache = { at: sampleStartedAt, state };
+            },
+          },
         );
         return;
       }
@@ -490,7 +669,7 @@ export class HostMetricsSampler {
     const cpu: HostMetrics["cpu"] = { cores: latest.length || os.availableParallelism() };
     const model = label(latest[0]?.model ?? "");
     if (model) cpu.model = model;
-    const usagePct = cpuUsage(initial, latest);
+    const usagePct = warmCpuUsage !== undefined ? warmCpuUsage : cpuUsage(initial, latest);
     if (usagePct !== undefined) cpu.usagePct = usagePct;
     if (s.platform !== "win32") {
       const [a, b, c] = s.loadavg();

@@ -50,7 +50,7 @@ const UNIFLO_SESSION_EVENTS_PATH_RE = /^\/v1\/sessions\/[^/?]+\/events(?:$|\?)/;
 const UNIFLO_SESSION_CHILDREN_PATH_RE = /^\/v1\/sessions\?(?:.*&)?q=parent(?::|%3A)/i;
 const UNIFLO_SESSION_META_PATH_RE = /^\/v1\/sessions\/[^/?]+$/;
 const UNIFLO_BACKGROUND_PATH_RE =
-  /^\/v1\/(?:usage(?:$|\?)|sessions\/[^/?]+\/usage(?:$|\?)|sessions\?(?:.*&)?q=is:(?:root|sub)(?:&|$))/;
+  /^\/v1\/(?:usage(?:$|\?)|sessions\/[^/?]+\/usage(?:$|\?)|sessions\?(?:.*&)?q=is(?::|%3A)(?:root|sub)(?:&|$))/i;
 
 /** Loopback interactive `session.events` timeout budget (prevents false 5s aborts during 54-agent bursts). */
 export const UNIFLO_LOOPBACK_INTERACTIVE_EVENTS_TIMEOUT_MS = 15_000;
@@ -331,7 +331,10 @@ async function requestBody(url: string, opts: RequestOptions, deadline: Deadline
 }
 
 function asText(body: RawResponse["body"]): string {
-  return typeof body === "string" ? body : Buffer.concat(body).toString("utf8");
+  if (typeof body === "string") return body;
+  if (body.length === 0) return "";
+  if (body.length === 1) return body[0]!.toString("utf8");
+  return Buffer.concat(body).toString("utf8");
 }
 
 export function httpGetText(url: string, opts: RequestOptions): Promise<{ ok: boolean; status: number; body: string }> {
@@ -341,10 +344,30 @@ export function httpGetText(url: string, opts: RequestOptions): Promise<{ ok: bo
   });
 }
 
-// Offload >= 256 KiB Uniflo JSON/SSE payloads to the resident worker pool.
-// Real 54-agent / 3-split bursts return 512 KiB–2 MiB pages; below 256 KiB inline V8 parse
-// stays < 3ms with zero copy overhead, while >= 256 KiB leaves the main event loop immediately.
+// Legacy base worker threshold (256 KiB) preserved for generic/SSE frame offload compatibility.
 export const UNIFLO_JSON_WORKER_BYTES = 256 * 1024;
+// 1 MiB offload floor for session.events / session.children / background list & usage responses:
+// V8 native JSON.parse decodes 70-512 KiB loopback pages in 0.2-2 ms without worker-copy latency,
+// 2-slot parserWait queueing, or ~40 MB/isolate worker RAM; >=1 MiB jumbo pages still offload.
+export const UNIFLO_LARGE_JSON_WORKER_BYTES = 1024 * 1024;
+
+export function resolveJsonWorkerThresholdBytes(
+  path: string,
+  effectivePriority: Priority,
+  requestedOffloadBytes?: number,
+): number {
+  if (
+    effectivePriority === "background" ||
+    isUnifloSessionEventsPath(path) ||
+    isUnifloSessionChildrenPath(path)
+  ) {
+    return requestedOffloadBytes !== undefined
+      ? Math.max(UNIFLO_LARGE_JSON_WORKER_BYTES, requestedOffloadBytes)
+      : UNIFLO_LARGE_JSON_WORKER_BYTES;
+  }
+  const raw = requestedOffloadBytes ?? UNIFLO_JSON_WORKER_BYTES;
+  return Math.max(1024, Math.min(UNIFLO_JSON_WORKER_BYTES, raw));
+}
 
 /** Small live records stay synchronous. Larger ones share the resident worker pool
  * rather than starting an independent, unbounded set of workers on reconnect. */
@@ -368,7 +391,7 @@ async function parseResponse(
 ): Promise<unknown> {
   deadline.check();
   const size = typeof body === "string" ? Buffer.byteLength(body) : body.reduce((n, b) => n + b.length, 0);
-  const threshold = Math.max(1024, Math.min(UNIFLO_JSON_WORKER_BYTES, offloadBytes));
+  const threshold = Math.max(1024, offloadBytes);
   if (size < threshold) return measureHostStage("pageDecode", () => JSON.parse(asText(body)), size);
   // Copy into an owned buffer once. Never transfer pooled network slabs or duplicate a giant UTF-16 string.
   const bytes = measureHostStage("workerCopy", () => {
@@ -408,7 +431,8 @@ export function getUnifloJson(
     try {
       const res = await requestBody(base + path, effectiveOpts, deadline);
       if (!res.ok) throw Object.assign(new Error(`uniflo ${path}: ${res.status}`), { status: res.status });
-      return await parseResponse(res.body, deadline, false, effectivePriority, effectiveOpts.offloadBytes);
+      const thresholdBytes = resolveJsonWorkerThresholdBytes(path, effectivePriority, effectiveOpts.offloadBytes);
+      return await parseResponse(res.body, deadline, false, effectivePriority, thresholdBytes);
     } finally {
       release();
     }

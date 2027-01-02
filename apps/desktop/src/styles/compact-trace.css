@@ -543,7 +543,6 @@
     rgba(15, 23, 42, 0.9) 65%,
     transparent 100%
   );
-  transform: translate3d(-100%, 0, 0);
   opacity: 0;
   animation: ctvShimmerSweep 200ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
 }
@@ -558,11 +557,9 @@
 
 @keyframes ctvShimmerSweep {
   0% {
-    transform: translate3d(-100%, 0, 0);
     opacity: 0;
   }
   100% {
-    transform: translate3d(100%, 0, 0);
     opacity: 0;
   }
 }

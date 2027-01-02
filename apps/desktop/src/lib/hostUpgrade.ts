@@ -1219,17 +1219,23 @@ export async function dispatchHostToolUpdate(
 // install on the next link nor remove its reservation for the same host/version.
 const coUpgrades = new Map<string, symbol>();
 const coUpgradeRetryAfter = new Map<string, number>();
+const coUpgradeDeferredSince = new Map<string, number>();
 /** Cooldown after a transient co-upgrade failure before automatic retry is allowed (prevents spam while never bricking). */
 export const CO_UPGRADE_FAILED_COOLDOWN_MS = 10 * 60 * 1000;
+/** Bounded grace window (90s) before auto co-upgrade escalates to safe `force: true` when blocked solely by background `hc` agents. */
+export const CO_UPGRADE_DEFERRED_FORCE_COOLDOWN_MS = 90_000;
+const BG_AGENT_BUSY_RE = /^agent:working\(\d+\)$/;
+
+/** True only when `busyReasons` consists exclusively of independent `hc` working agents (no hostd-owned in-flight RPC/upload). */
+export function isBusyOnlyBackgroundAgents(reasons: readonly string[] | undefined): boolean {
+  return Boolean(reasons && reasons.length > 0 && reasons.every((r) => BG_AGENT_BUSY_RE.test(r.trim())));
+}
 
 /** Clears any cached co-upgrade dedup entry for `hostId` (e.g. after dismissal or explicit auto-update toggle). */
 export function clearLocalHostCoUpgradeEntry(hostId: string): void {
   const prefix = `${hostId}@`;
-  for (const key of [...coUpgrades.keys()]) {
-    if (key.startsWith(prefix)) coUpgrades.delete(key);
-  }
-  for (const key of [...coUpgradeRetryAfter.keys()]) {
-    if (key.startsWith(prefix)) coUpgradeRetryAfter.delete(key);
+  for (const map of [coUpgrades, coUpgradeRetryAfter, coUpgradeDeferredSince]) {
+    for (const key of [...map.keys()]) if (key.startsWith(prefix)) map.delete(key);
   }
 }
 
@@ -1449,42 +1455,23 @@ export async function closeIdleBrowserSpacesForLegacyUpgrade(
   try {
     const status = await rpc(hostId, "browser.status", {}, 8_000);
     const spaces = Array.isArray(status?.spaces) ? status.spaces : [];
-    let closedCount = 0;
-    let skippedActiveCount = 0;
-    let failedCount = 0;
+    let closedCount = 0, skippedActiveCount = 0, failedCount = 0;
     for (const sp of spaces) {
       if (!sp?.id) continue;
-      if (sp.ownership === "agentWorking") {
-        skippedActiveCount += 1;
-        continue;
-      }
-      const res = await rpc(
-        hostId,
-        "browser.act",
-        { op: "finish", spaceId: sp.id, actor: "user" },
-        10_000,
-      ).catch(() => null);
-      if (res?.ok === true) closedCount += 1;
-      else failedCount += 1;
+      if (sp.ownership === "agentWorking") { skippedActiveCount += 1; continue; }
+      const res = await rpc(hostId, "browser.act", { op: "finish", spaceId: sp.id, actor: "user" }, 10_000).catch(() => null);
+      if (res?.ok === true) closedCount += 1; else failedCount += 1;
     }
     return { closedCount, skippedActiveCount, failedCount };
   } catch (err) {
-    return {
-      closedCount: 0,
-      skippedActiveCount: 0,
-      failedCount: 0,
-      error: (err as Error)?.message || "读取浏览器空间失败",
-    };
+    return { closedCount: 0, skippedActiveCount: 0, failedCount: 0, error: (err as Error)?.message || "读取浏览器空间失败" };
   }
 }
 
 /** Clears the Desktop <-> co-located hostd co-upgrade deduplication set (called on link teardown / tests). */
 export function resetLocalHostCoUpgradeDedup(): void {
-  coUpgrades.clear();
-  coUpgradeRetryAfter.clear();
-  link.abort();
-  link = new AbortController();
-  currentFleet = undefined;
+  coUpgrades.clear(); coUpgradeRetryAfter.clear(); coUpgradeDeferredSince.clear();
+  link.abort(); link = new AbortController(); currentFleet = undefined;
   fleetUpdateStore.set({ running: false, results: [] });
   for (const hostId of Object.keys(hostUpgradeStore.get().byHost)) dismissHostUpgrade(hostId);
 }
@@ -1495,6 +1482,7 @@ export interface LocalHostCoUpgradeOptions {
   devices?: Record<string, Device>;
   triggerUpgrade?: typeof startHostdUpgrade;
   now?: () => number;
+  deferredForceCooldownMs?: number;
 }
 
 function localUpgradeCandidate(opts: LocalHostCoUpgradeOptions) {
@@ -1537,21 +1525,27 @@ export function maybeAutoUpgradeLocalHost(opts: LocalHostCoUpgradeOptions = {}):
     const fromVersion = bareVersion(info.version) || hostVer;
     if (compareVersions(targetVer, fromVersion) <= 0) return;
     dispatched = true;
-    logger.info("update", `co-upgrading local hostd ${hostId} from v${fromVersion} to Desktop v${targetVer}`);
+    const deferredAt = coUpgradeDeferredSince.get(key);
+    const forceCooldown = opts.deferredForceCooldownMs ?? CO_UPGRADE_DEFERRED_FORCE_COOLDOWN_MS;
+    const escalateForce =
+      deferredAt !== undefined &&
+      nowFn() - deferredAt >= forceCooldown &&
+      isBusyOnlyBackgroundAgents(info?.tools?.guard?.busyReasons);
+    logger.info("update", `co-upgrading local hostd ${hostId} from v${fromVersion} to Desktop v${targetVer}${escalateForce ? " (force-after-defer)" : ""}`);
     await (opts.triggerUpgrade ?? startHostdUpgrade)(hostId, current.name, {
-      fromVersion,
-      targetVersion: targetVer,
-      mode: "automatic",
-      tools: info.tools,
+      fromVersion, targetVersion: targetVer, mode: "automatic", tools: info.tools,
+      ...(escalateForce ? { force: true } : {}),
     });
-    // If the host deferred because it was busy, release the dedup latch so the next idle event can retry.
-    // If it failed transiently, hold a bounded cooldown (preventing retry storms while never permanently bricking).
     const settled = hostUpgradeStore.get().byHost[hostId];
     if (coUpgrades.get(key) === probe) {
       if (settled?.phase === "deferred") {
         coUpgrades.delete(key);
+        if (!coUpgradeDeferredSince.has(key) || escalateForce) coUpgradeDeferredSince.set(key, nowFn());
       } else if (settled?.phase === "failed") {
+        coUpgradeDeferredSince.delete(key);
         coUpgradeRetryAfter.set(key, nowFn() + CO_UPGRADE_FAILED_COOLDOWN_MS);
+      } else {
+        coUpgradeDeferredSince.delete(key);
       }
     }
   }).catch((err) => {

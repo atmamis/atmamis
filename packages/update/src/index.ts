@@ -33,6 +33,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { normalizeReleaseLinkTarget, supersedeStaleHostdWatchdog } from "./linkState.ts";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -712,6 +713,7 @@ export async function update(o: UpdateOptions): Promise<UpdateResult> {
       throw error;
     }
     partial = undefined;
+    if (!o.beforeActivate) supersedeStaleHostdWatchdog(root);
     prune(root, work);
     log(`installed ${version} (was ${current})`);
     const restarted = o.restart === false ? undefined : restartService(o.service, root, log);
@@ -754,6 +756,7 @@ export function rollback(o: Omit<UpdateOptions, "from" | "force" | "beforeActiva
       throw error;
     }
     setLink(root, "previous", cur);
+    if (!o.expected) supersedeStaleHostdWatchdog(root);
   } finally {
     unlock();
   }
@@ -906,10 +909,7 @@ function isLink(p: string): boolean {
   }
 }
 
-/**
- * Where a link points, as `releases/<name>`. Junctions (Windows) hold absolute paths;
- * they are given back in the same relative form as the symlinks elsewhere.
- */
+/** Where a link points, normalized to `releases/<name>` on macOS, Linux, and Windows. */
 function readLink(p: string): string | undefined {
   let target: string;
   try {
@@ -917,10 +917,9 @@ function readLink(p: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (!WINDOWS) return target;
-  const abs = target.replace(/^\\\\\?\\/, "").replace(/[\\/]+$/, "");
-  return basename(dirname(abs)) === "releases" ? `releases/${basename(abs)}` : target;
+  return normalizeReleaseLinkTarget(p, target, WINDOWS);
 }
+export { normalizeReleaseLinkTarget, supersedeStaleHostdWatchdog };
 
 /** `current` or `previous` of an install, as `releases/<name>`. */
 export function linkTarget(root: string, name: "current" | "previous"): string | undefined {

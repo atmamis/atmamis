@@ -10,8 +10,8 @@ import { setImmediate as yieldToIO } from "node:timers/promises";
 import {
   HOSTD_EVENT_LOOP_LAG_ERROR_MS,
   HOSTD_EVENT_LOOP_LAG_WARN_MS,
-  type Agent,
 } from "@herdr-pocket/protocol";
+import { FastAgentSnapshotDiffer } from "./hostPublishFast.ts";
 
 export type HostPressureLevel = "normal" | "elevated" | "critical";
 
@@ -222,43 +222,10 @@ export async function runBoundedWithYield<T>(
 }
 
 /**
- * Zero-clone incremental comparison key for `agents` roster publishes.
- * Replaces `JSON.stringify(published.map(a => ({ ...a, updatedAt: 0 })))` — avoids allocating
- * N shallow-cloned Agent objects on every publish and caches per-object canonical strings by
- * WeakMap identity so unchanged agent objects cost O(1) lookup instead of re-serialization.
+ * Per-key structural differ + single-pass cached wire JSON serializer for `agents` publishes.
+ * Backed by `FastAgentSnapshotDiffer` (zero JS replacer callback, zero double `JSON.stringify`).
  */
-export class AgentSnapshotDiffer {
-  private readonly itemCache = new WeakMap<Agent, string>();
-  private lastDigest = "";
-
-  private serializeWithoutUpdatedAt(agent: Agent): string {
-    const cached = this.itemCache.get(agent);
-    if (cached !== undefined) return cached;
-    const serialized = JSON.stringify(agent, (key, value) => (key === "updatedAt" ? 0 : value));
-    this.itemCache.set(agent, serialized);
-    return serialized;
-  }
-
-  /**
-   * Computes canonical roster signature (ignoring `updatedAt`) and returns `true` only if the
-   * published roster meaningfully changed since the previous publish.
-   */
-  hasChanged(agents: readonly Agent[]): boolean {
-    let digest = "[";
-    for (let i = 0; i < agents.length; i += 1) {
-      if (i > 0) digest += ",";
-      digest += this.serializeWithoutUpdatedAt(agents[i]!);
-    }
-    digest += "]";
-    if (digest === this.lastDigest) return false;
-    this.lastDigest = digest;
-    return true;
-  }
-
-  reset(): void {
-    this.lastDigest = "";
-  }
-}
+export class AgentSnapshotDiffer extends FastAgentSnapshotDiffer {}
 
 /**
  * Adaptive debounce timer whose delay is read dynamically from `getDelayMs()` on each schedule,

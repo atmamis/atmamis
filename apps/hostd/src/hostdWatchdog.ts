@@ -277,12 +277,28 @@ export function readWatchdog(root: string): Ticket | undefined {
   }
 }
 
+function reconcileAchievedTicket(root: string, expected: Ticket): void {
+  try {
+    withUpdateLock(root, () => {
+      const live = readWatchdog(root);
+      if (!live || live.id !== expected.id || live.rollbackPid || linkTarget(root, "current") !== live.next) return;
+      const deadArmed = live.status === "armed" && !processExists(live.watcherPid ?? live.oldPid);
+      if (live.status !== "failed" && !deadArmed) return;
+      writeTicket(root, { ...live, status: "healthy", settledAt: live.settledAt ?? Date.now() });
+    });
+  } catch { /* non-fatal if another update holds .update.lock */ }
+}
+
 /** Read the same atomic record on the original process, its successor and a rollback.
  * The running release can differ from the current link during both switch directions. */
-export function readHostdHandoff(root: string, deviceId: string, release: string): HostdUpdateReceipt | undefined {
+export function readHostdHandoff(root: string, deviceId: string, release: string, liveVersion: string = VERSION): HostdUpdateReceipt | undefined {
   const t = readWatchdog(root);
   if (!t || t.deviceId !== deviceId || (release !== t.current && release !== t.next)) return;
   const status = t.status === "armed" && !processExists(t.watcherPid ?? t.oldPid) ? "failed" : t.status;
+  if (status === "failed" && !t.rollbackPid && release === t.next && liveVersion === t.to && linkTarget(root, "current") === t.next) {
+    reconcileAchievedTicket(root, t);
+    return { id: t.id, fromVersion: t.from, toVersion: t.to, status: "healthy" };
+  }
   const rollbackPending = !!t.rollbackPid && (status === "deferred" || status === "armed");
   return { id: t.id, fromVersion: t.from, toVersion: t.to, status, ...(rollbackPending ? { rollbackPending } : {}) };
 }

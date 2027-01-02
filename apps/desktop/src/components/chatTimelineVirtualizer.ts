@@ -15,7 +15,7 @@ import type { ChatRow } from "../lib/chatFold";
 /** Minimum projected row count before windowed virtualization activates. */
 export const TIMELINE_VIRTUALIZATION_THRESHOLD_ROWS = 40;
 /** Extra rows kept mounted above and below the scroll viewport to prevent blank flashes during fast scrolling. */
-export const TIMELINE_VIRTUAL_OVERSCAN_ROWS = 6;
+export const TIMELINE_VIRTUAL_OVERSCAN_ROWS = 14;
 /** Fallback scroll viewport height (px) before DOM measurement settles. */
 export const TIMELINE_VIRTUAL_DEFAULT_VIEWPORT_PX = 720;
 /** Pixel threshold from the bottom of the scroll container considered "stuck to bottom". */

@@ -528,7 +528,32 @@ export function describeHostdReceipt(receipt: HostdUpdateReceipt): StatusBadge {
   }
 }
 
-export function describeHostGuard(tools: HostTools | undefined): HostGuardView {
+/** True when the component row should display the `可更新到 X` indicator alongside terminal status badges. */
+export function shouldShowToolNewerBadge(params: {
+  active: boolean;
+  queued: boolean;
+  newer: string | null;
+  stagedVersion: string | null;
+}): boolean {
+  if (params.active || params.queued || !params.newer) return false;
+  return !params.stagedVersion || compareVersions(params.newer, params.stagedVersion) > 0;
+}
+
+/** True when a persisted `failed` hostd handoff receipt is superseded because the live host already reached `>= toVersion`. */
+export function isStaleFailedHostdReceipt(
+  receipt: HostdUpdateReceipt | undefined,
+  liveHostVersion: string | undefined,
+): boolean {
+  if (!receipt || receipt.status !== "failed" || receipt.rollbackPending) return false;
+  const liveVer = bareVersionLabel(liveHostVersion);
+  const toVer = bareVersionLabel(receipt.toVersion);
+  return Boolean(liveVer && toVer && compareVersions(liveVer, toVer) >= 0);
+}
+
+export function describeHostGuard(
+  tools: HostTools | undefined,
+  liveHostVersion?: string,
+): HostGuardView {
   if (!supportsGuardedUpdates(tools)) {
     return {
       supported: false,
@@ -563,7 +588,10 @@ export function describeHostGuard(tools: HostTools | undefined): HostGuardView {
     busyReasons: Array.isArray(guard.busyReasons) ? guard.busyReasons.filter((r): r is string => typeof r === "string" && r.length > 0) : [],
     stagedEntries,
     deferredEntries,
-    hostdReceipt: guard.hostd ? describeHostdReceipt(guard.hostd) : null,
+    hostdReceipt:
+      guard.hostd && !isStaleFailedHostdReceipt(guard.hostd, liveHostVersion)
+        ? describeHostdReceipt(guard.hostd)
+        : null,
   };
 }
 

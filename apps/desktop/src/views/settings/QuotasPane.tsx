@@ -31,8 +31,8 @@ import {
 } from "../../lib/accountRegistryStore";
 import {
   countDuplicateAccountSlots, dedupAllHostsAccounts, findCrossHostStandbyCandidate,
-  revealOwnerAccountEmails, syncProviderPoolAcrossHosts, syncSingleAccountAndSwitch,
-  togglePrivacyMaskEnabled, usePrivacyMask, useRevealedAccountEmails,
+  resolveUnmaskedAccountLabel, revealOwnerAccountEmails, syncProviderPoolAcrossHosts,
+  syncSingleAccountAndSwitch, togglePrivacyMaskEnabled, usePrivacyMask, useRevealedAccountEmails,
 } from "../../lib/accountPoolSyncClient";
 import {
   buildSwitchActionReceipt, findQuotaStuckAgentsForProvider, formatSwitchAndRecoverFeedback,
@@ -73,6 +73,7 @@ const THRESHOLD_SELECT_OPTIONS: SelectOption[] = QUOTA_ALERT_THRESHOLD_OPTIONS.m
 
 export interface QuotasPaneProps {
   onOpenMachines?: () => void;
+  initialTab?: QuotasMainTab;
 }
 
 function buildBarView(
@@ -120,7 +121,7 @@ function buildBarView(
  * 3-Tab Subscriptions & Quotas center (`用量总览` / `账号与订阅` / `模型动态`).
  * Keeps OAuth 订阅 live quota cards ahead of API 花费与分布, with zero modal nesting.
  */
-export function QuotasPane({ onOpenMachines }: QuotasPaneProps = {}) {
+export function QuotasPane({ onOpenMachines, initialTab = "overview" }: QuotasPaneProps = {}) {
   const toast = useToast();
   const link = liveStore.use((s) => s.link);
   const agentsMap = liveStore.use((s) => s.agents);
@@ -148,7 +149,7 @@ export function QuotasPane({ onOpenMachines }: QuotasPaneProps = {}) {
   const { aggregated, loading, anyLoaded, updatedAt } = useMultiHostQuotas(onlineHosts, { warnRemainingPct });
   useEffect(() => { if (aggregated.alerts.length > 0) acknowledgeQuotaAlerts(aggregated.alerts); }, [aggregated.alerts]);
 
-  const [activeTab, setActiveTab] = useState<QuotasMainTab>("overview");
+  const [activeTab, setActiveTab] = useState<QuotasMainTab>(initialTab);
   const [selectedHost, setSelectedHost] = useState<string>(ALL_HOSTS_FILTER);
   const [usageWindow, setUsageWindow] = useState<HostUsageWindow>("7d");
   const [refreshing, setRefreshing] = useState(false);
@@ -204,7 +205,7 @@ export function QuotasPane({ onOpenMachines }: QuotasPaneProps = {}) {
     if (!privacyMask && onlineHosts.length > 0 && (typeof document === "undefined" || !document.hidden)) {
       void revealOwnerAccountEmails(onlineHosts);
     }
-  }, [onlineHosts, privacyMask]);
+  }, [onlineHosts, privacyMask, allOnlineAccounts.length]);
   useEffect(() => {
     if (onlineHosts.length === 0) return;
     let cancelled = false;
@@ -288,8 +289,11 @@ export function QuotasPane({ onOpenMachines }: QuotasPaneProps = {}) {
   }, [privacyMask, toast]);
 
   const handleCaptureAccounts = useCallback((targets: readonly HostQuotaTarget[], provider?: ManagedAccountProvider) => {
-    if (targets.length > 0) void Promise.all(targets.map((h) => captureHostAccounts(h, provider ? { provider } : {})));
-  }, []);
+    if (targets.length === 0) return;
+    void Promise.all(targets.map((h) => captureHostAccounts(h, provider ? { provider } : {}))).then(() => {
+      if (!privacyMask) void revealOwnerAccountEmails(targets, provider ? { provider } : undefined);
+    });
+  }, [privacyMask]);
   const handleSwitchAccount = useCallback((acct: RegisteredAccountView) => {
     const h = resolveStrictAccountHost(acct, hostById, usageHosts); if (h) void executeUnifiedSwitch(acct, h);
   }, [executeUnifiedSwitch, hostById, usageHosts]);
@@ -343,8 +347,9 @@ export function QuotasPane({ onOpenMachines }: QuotasPaneProps = {}) {
     setSyncingProvider(provider ?? null);
     try {
       const res = await syncProviderPoolAcrossHosts(onlineHosts, { provider, accounts: allOnlineAccounts });
-      const text = res.errors.length > 0
-        ? `账号池加密同步部分失败：${res.errors[0]}`
+      const firstErr = res.errors[0];
+      const text = firstErr
+        ? (firstErr.includes("后台版本较旧") ? firstErr : `账号池加密同步部分失败：${firstErr}`)
         : `已端到端同步至 ${res.hostCount} 台电脑（新增 ${res.imported} · 更新 ${res.updated} · 跳过 ${res.skipped}）`;
       const fb = { tone: (res.errors.length > 0 ? "error" : "ok") as "ok" | "error", text };
       setAccountRegistryFeedback(fb);
@@ -401,7 +406,19 @@ export function QuotasPane({ onOpenMachines }: QuotasPaneProps = {}) {
     return filterMultiHostQuotasByHost(inputs, effectiveSelectedHost, { warnRemainingPct });
   }, [aggregated, effectiveSelectedHost, isHostScopeAll, onlineHosts, warnRemainingPct]);
 
-  const partitionedAccounts = useMemo(() => partitionQuotaAccounts(filtered.accounts), [filtered.accounts]);
+  const partitionedAccounts = useMemo(() => {
+    const base = partitionQuotaAccounts(filtered.accounts);
+    if (privacyMask || revealedEmails.size === 0 || allOnlineAccounts.length === 0) return base;
+    const unmaskLedger = (acct: AggregatedSubscriptionAccount): AggregatedSubscriptionAccount => {
+      const mp = resolveManagedProviderForGroup(acct.providerKey, acct.source);
+      if (!mp) return acct;
+      const hostSet = new Set(acct.hostIds?.length ? acct.hostIds : acct.hostId ? [acct.hostId] : []);
+      const cands = allOnlineAccounts.filter((r) => r.provider === mp && (hostSet.size === 0 || !r.hostId || hostSet.has(r.hostId)));
+      const unmasked = resolveUnmaskedAccountLabel(acct.account, cands, revealedEmails, privacyMask);
+      return unmasked && unmasked !== acct.account ? { ...acct, account: unmasked } : acct;
+    };
+    return { ...base, primary: base.primary.map(unmaskLedger), folded: base.folded.map(unmaskLedger) };
+  }, [allOnlineAccounts, filtered.accounts, privacyMask, revealedEmails]);
   const coalescedGroups = useMemo(() => groupQuotaCardsByProviderFamily(filtered.groups), [filtered.groups]);
   const accountsByProvider = useMemo(() => {
     const map = new Map<ManagedAccountProvider, RegisteredAccountView[]>();
@@ -485,9 +502,10 @@ export function QuotasPane({ onOpenMachines }: QuotasPaneProps = {}) {
     }
     const primaryBars = g.bars.map((b, i) => buildBarView(b, i, `${g.id}-primary`, g.bars, hostNames, countdownNowMs));
     const secondaryBars = (g.secondaryBars ?? []).map((b, i) => buildBarView(b, i, `${g.id}-secondary`, g.bars, hostNames, countdownNowMs));
+    const displayGroupAccount = resolveUnmaskedAccountLabel(g.account, providerAccounts, revealedEmails, privacyMask);
     return (
       <QuotaProviderCard
-        key={g.id} id={g.id} brandProvider={g.brandProvider} title={g.title} source={g.source} account={g.account} alertSeverity={g.alertSeverity}
+        key={g.id} id={g.id} brandProvider={g.brandProvider} title={g.title} source={g.source} account={displayGroupAccount} alertSeverity={g.alertSeverity}
         hostSummaryLabel={hostChips.length > 1 ? `${hostChips.length} 台设备` : hostChips[0]?.label ?? ""}
         hostSummaryTitle={`来源设备：${hostChips.map((c) => c.label).join("、")}`}
         primaryBadge={primaryBadge} menuItems={menuItems} primaryBars={primaryBars} secondaryBars={secondaryBars}
@@ -598,16 +616,18 @@ export function QuotasPane({ onOpenMachines }: QuotasPaneProps = {}) {
         syncSummaryText={syncSummaryText} isBusy={isBusy}
         actionsSlot={
           <>
-            <PocketIconButton
-              size="sm"
-              tooltip={privacyMask ? "已开启隐私遮罩，点击恢复明文邮箱" : "开启隐私遮罩（截图安全）"}
-              aria-label={privacyMask ? "关闭隐私遮罩" : "开启隐私遮罩"}
-              aria-pressed={privacyMask}
-              data-testid="quotas-header-privacy-mask-btn"
-              onClick={handleTogglePrivacyMask}
-            >
-              {privacyMask ? <EyeOff size={13} /> : <Eye size={13} />}
-            </PocketIconButton>
+            {activeTab !== "accounts" ? (
+              <PocketIconButton
+                size="sm"
+                tooltip={privacyMask ? "已开启隐私遮罩，点击恢复明文邮箱" : "开启隐私遮罩（截图安全）"}
+                aria-label={privacyMask ? "关闭隐私遮罩" : "开启隐私遮罩"}
+                aria-pressed={privacyMask}
+                data-testid="quotas-header-privacy-mask-btn"
+                onClick={handleTogglePrivacyMask}
+              >
+                {privacyMask ? <EyeOff size={13} /> : <Eye size={13} />}
+              </PocketIconButton>
+            ) : null}
             <PocketIconButton size="sm" tooltip={refreshing ? "刷新中…" : "刷新全部额度"} aria-label="刷新" data-testid="quotas-refresh-all-btn" disabled={onlineHosts.length === 0 || isBusy} onClick={handleRefreshAll}>
               <RefreshCw size={13} className={isBusy ? "spin" : ""} />
             </PocketIconButton>

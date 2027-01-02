@@ -1,11 +1,18 @@
 import { sgrOnly } from "./vt.ts";
 import { connect } from "node:net";
-import { existsSync } from "node:fs";
+import { existsSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { EventEmitter } from "node:events";
 import { normalizeStatus, type Agent } from "@herdr-pocket/protocol";
 import { base, cleanTitle } from "./util.ts";
+
+/** Active `herdr` TUI polling interval (3s) when the Unix socket exists. */
+export const HERDR_ACTIVE_POLL_INTERVAL_MS = 3_000;
+/** Initial backoff interval (15s) when `herdr.sock` is absent (paired with parent-dir `fs.watch`). */
+export const HERDR_ABSENT_BACKOFF_BASE_MS = 15_000;
+/** Maximum fallback poll interval (60s) when `herdr.sock` remains absent. */
+export const HERDR_ABSENT_BACKOFF_MAX_MS = 60_000;
 
 /** Source tag reported to `herdr` TUI for panes mirroring a `herdr-core` terminal via `hc attach`. */
 export const HERDR_BRIDGE_SOURCE = "herdr-pocket-bridge";
@@ -180,6 +187,10 @@ export class HerdrAdapter extends EventEmitter {
   private tabLabels = new Map<string, string>();
   private socketPath: string;
   private timer: NodeJS.Timeout | null = null;
+  private socketWatcher: FSWatcher | null = null;
+  private stopped = false;
+  private started = false;
+  private absentStreak = 0;
   private last = "";
 
   constructor(socketPath = process.env.HERDR_SOCKET_PATH ?? join(homedir(), ".config/herdr/herdr.sock")) {
@@ -200,16 +211,88 @@ export class HerdrAdapter extends EventEmitter {
   }
 
   start(): void {
-    void this.refresh();
-    this.timer = setInterval(() => void this.refresh(), 3000);
+    this.stopped = false;
+    this.started = true;
+    this.absentStreak = 0;
+    void this.pollTick();
   }
 
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
+    this.stopped = true;
+    this.started = false;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.closeSocketWatcher();
   }
 
   async refreshNow(): Promise<void> {
     await this.refresh();
+  }
+
+  /** Visible to tests: true when watching the socket's parent directory while `herdr.sock` is absent. */
+  get watchingAbsentSocket(): boolean {
+    return this.socketWatcher !== null;
+  }
+
+  /** Visible to tests: next scheduled poll interval (ms) based on live vs absent-socket backoff. */
+  nextPollDelayMs(): number {
+    if (this.absentStreak <= 0) return HERDR_ACTIVE_POLL_INTERVAL_MS;
+    const shift = Math.min(this.absentStreak - 1, 3);
+    return Math.min(HERDR_ABSENT_BACKOFF_MAX_MS, HERDR_ABSENT_BACKOFF_BASE_MS * (1 << shift));
+  }
+
+  private async pollTick(): Promise<void> {
+    if (this.stopped || !this.started) return;
+    await this.refresh();
+    if (this.stopped || !this.started) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.pollTick(), this.nextPollDelayMs());
+    this.timer.unref?.();
+  }
+
+  private ensureSocketWatcher(): void {
+    if (this.socketWatcher || this.stopped || !this.started) return;
+    const targetName = basename(this.socketPath);
+    const parent = dirname(this.socketPath);
+    const watchDir = existsSync(parent) ? parent : existsSync(dirname(parent)) ? dirname(parent) : null;
+    if (!watchDir) return;
+    try {
+      const watcher = watch(watchDir, { persistent: false }, (_event, filename) => {
+        if (this.stopped || !this.started) return;
+        const name = typeof filename === "string" ? filename : "";
+        if (name && name !== targetName && name !== basename(parent)) return;
+        if (!existsSync(this.socketPath)) return;
+        this.absentStreak = 0;
+        this.closeSocketWatcher();
+        if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+        void this.pollTick();
+      });
+      watcher.unref?.();
+      watcher.on("error", () => this.closeSocketWatcher());
+      this.socketWatcher = watcher;
+    } catch {
+      /* fallback backoff timer handles environments without fs.watch */
+    }
+  }
+
+  private closeSocketWatcher(): void {
+    if (!this.socketWatcher) return;
+    try { this.socketWatcher.close(); } catch { /* ignore */ }
+    this.socketWatcher = null;
+  }
+
+  private clearLiveState(): void {
+    if (this.agents.length || this.workspaces.length) {
+      this.agents = [];
+      this.panes = [];
+      this.workspaces = [];
+      this.workspaceLabels.clear();
+      this.tabLabels.clear();
+      this.last = "";
+      this.emit("change");
+    }
   }
 
   private recordMirror(coreAddr: string, paneId: string): void {
@@ -553,11 +636,21 @@ export class HerdrAdapter extends EventEmitter {
   }
 
   private async refresh(): Promise<void> {
+    // Skip opening doomed Unix sockets every 3s when `herdr.sock` is absent (watch parent dir + backoff instead).
+    // Preserve direct calls for unit tests that override `adapter.call` with an in-memory stub.
+    if (this.call === HerdrAdapter.prototype.call && !existsSync(this.socketPath)) {
+      this.absentStreak = Math.min(this.absentStreak + 1, 8);
+      this.ensureSocketWatcher();
+      this.clearLiveState();
+      return;
+    }
     try {
       const [r] = await Promise.all([
         this.call("agent.list", {}),
         this.refreshWorkspaces().catch(() => []),
       ]);
+      this.absentStreak = 0;
+      this.closeSocketWatcher();
       const agents = (r.agents ?? []) as HerdrAgentInfo[];
       for (const a of agents) {
         const addr = extractMirroredCoreAddr(a);
@@ -581,15 +674,11 @@ export class HerdrAdapter extends EventEmitter {
         this.emit("change");
       }
     } catch {
-      if (this.agents.length || this.workspaces.length) {
-        this.agents = [];
-        this.panes = [];
-        this.workspaces = [];
-        this.workspaceLabels.clear();
-        this.tabLabels.clear();
-        this.last = "";
-        this.emit("change");
+      if (this.call === HerdrAdapter.prototype.call && !existsSync(this.socketPath)) {
+        this.absentStreak = Math.min(this.absentStreak + 1, 8);
+        this.ensureSocketWatcher();
       }
+      this.clearLiveState();
     }
   }
 

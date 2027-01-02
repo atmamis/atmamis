@@ -2587,9 +2587,9 @@ export class Host {
     if (this.sources.includes("hc")) {
       this.sessionRestorer.observe(this.hc.terminals, published);
     }
-    const changed = measureHostStage("snapshotJSON", () => this.snapshotDiffer.hasChanged(published));
-    if (!changed) return;
-    this.send({ type: "agents", agents: published });
+    const frameJson = measureHostStage("snapshotJSON", () => this.snapshotDiffer.diffAndBuildAgentsFrameJson(published));
+    if (frameJson === null) return;
+    this.send({ type: "agents", agents: published }, frameJson);
     const now = Date.now();
     const needsImmediateScan = this.agents.some((a) => {
       if (a.source !== "hc" || a.dormant || a.isShell || isExitedToShell(a)) return false;
@@ -2864,9 +2864,9 @@ export class Host {
     return resolved.result as RpcMethods[M]["result"];
   }
 
-  private send(f: ClientFrame): void {
+  private send(f: ClientFrame, preSerializedJson?: string): void {
     if (this.ws?.readyState !== WebSocket.OPEN) return;
-    const json = measureHostStage("sendJSON", () => JSON.stringify(f));
+    const json = preSerializedJson ?? measureHostStage("sendJSON", () => JSON.stringify(f));
     // H2: UTF-8 is at most 3 bytes per UTF-16 code unit, so skip Buffer.byteLength scan on normal frames.
     const bytes = json.length * 3 <= MAX_WS_PAYLOAD_BYTES ? json.length : Buffer.byteLength(json);
     if (bytes > MAX_WS_PAYLOAD_BYTES) {

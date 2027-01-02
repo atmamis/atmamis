@@ -23,11 +23,11 @@ import { commonBins, findPrograms } from "./create.ts";
 import { harnessId } from "./uniflo.ts";
 import { measureHostStage } from "./hostStages.ts";
 import {
-  computeAntigravityAuthStamp,
-  notifyExternalAccountCredentialChange,
-  readAntigravityOAuthSummary,
+  getWatchedAntigravityAuthStamp, invalidateAntigravityAuthWatch,
+  notifyExternalAccountCredentialChange, readAntigravityOAuthSummary, resetAntigravityAuthWatchForTest,
 } from "./accountVaultAgy.ts";
 import { MAX_AUTH_FILE_BYTES, readSmallJsonFile, readNonEmptySmallFile } from "./usageLocalAuth.ts";
+import { readFileStampSync, StampValidatedAuthCache, WatchedAuthStampGroup } from "./usageIdentityWatch.ts";
 import { QuotaProjectionMemo } from "./hotReadCache.ts"; import { sharedHeavyProbeGate } from "./rpcProbeIsolation.ts";
 import {
   EXPLICIT_QUOTA_REFRESH_WAIT_MS, FORCE_REFRESH_COALESCE_MS, HTTP_STATUS_TOO_MANY_REQUESTS, QuotaSourceCircuitBreaker,
@@ -328,6 +328,20 @@ let codexAuth: {
 } | undefined;
 let piAuthStamp: string | undefined;
 let agyAuthStamp: string | undefined;
+const onAgyWatchedChange = () => { retireQuotaSource("agy"); notifyExternalAccountCredentialChange("google"); };
+const piAuthWatcher = new WatchedAuthStampGroup({ onChange: () => { piAuthStamp = undefined; retireQuotaSource("pi"); } });
+const watchedRevisionGroup = new WatchedAuthStampGroup({ onChange: () => { usageQuotaRevision++; } });
+const authJsonCache = new StampValidatedAuthCache<Record<string, unknown> | null>();
+const readCachedSmallJsonFile = (filePath: string) => authJsonCache.getOrRead(filePath, readSmallJsonFile);
+const fastHomeDir = (): string => process.env.HOME || process.env.USERPROFILE || homedir();
+let cachedCodexEnvKey = ""; let cachedCodexAuthPath = ""; let cachedWatchedKey = ""; let cachedWatchedHome = "";
+function fastCodexAuthPath(home: string): string {
+  const envCodex = process.env.CODEX_HOME?.trim() ?? "";
+  const key = envCodex || home;
+  if (key !== cachedCodexEnvKey) { cachedCodexEnvKey = key; cachedCodexAuthPath = join(envCodex || join(home, ".codex"), "auth.json"); cachedWatchedKey = `${cachedCodexAuthPath}\0${home}`; cachedWatchedHome = home; }
+  else if (home !== cachedWatchedHome) { cachedWatchedKey = `${cachedCodexAuthPath}\0${home}`; cachedWatchedHome = home; }
+  return cachedCodexAuthPath;
+}
 const quotaCircuitBreaker = new QuotaSourceCircuitBreaker();
 const quotaProjectionMemo = new QuotaProjectionMemo();
 let hostQuotaSyncHook: ((source: QuotaSourceId, bars: readonly AgentQuotaBar[], meta?: Pick<HostQuotaSyncNotification, "status" | "statusNote" | "retryAfterMs">) => void) | null = null;
@@ -1054,7 +1068,7 @@ export function hasAntigravityOAuth(homeDir = homedir()): boolean {
  */
 export function detectGeminiCliOAuth(homeDir = homedir(), nowMs = Date.now()): GeminiOAuthDetection {
   const geminiDir = join(homeDir, ".gemini");
-  const parsed = readSmallJsonFile(join(geminiDir, "oauth_creds.json"));
+  const parsed = readCachedSmallJsonFile(join(geminiDir, "oauth_creds.json"));
   if (!parsed) return { isOAuth: false };
 
   const accessToken = nonEmptyString(parsed.access_token ?? parsed.accessToken);
@@ -1064,7 +1078,7 @@ export function detectGeminiCliOAuth(homeDir = homedir(), nowMs = Date.now()): G
     return { isOAuth: false };
   }
 
-  const accountsFile = readSmallJsonFile(join(geminiDir, "google_accounts.json"));
+  const accountsFile = readCachedSmallJsonFile(join(geminiDir, "google_accounts.json"));
   const activeAccount = accountsFile ? sanitizeAccountLabel(accountsFile.active) : undefined;
   const idClaims = extractJwtClaims(idToken);
   const account = activeAccount ?? idClaims.accountLabel ?? findOptionalSanitizedAccount(parsed);
@@ -1086,7 +1100,7 @@ export function detectGeminiCliOAuth(homeDir = homedir(), nowMs = Date.now()): G
  * rather than plain `OPENAI_API_KEY` mode. Never leaks tokens into `accountLabel`.
  */
 export function detectCodexOAuth(codexHome = defaultCodexHome()): CodexOAuthDetection {
-  return parseCodexOAuth(readSmallJsonFile(join(codexHome, "auth.json")));
+  return parseCodexOAuth(readCachedSmallJsonFile(join(codexHome, "auth.json")));
 }
 
 function parseCodexOAuth(parsed: Record<string, unknown> | null): CodexOAuthDetection {
@@ -1124,22 +1138,6 @@ function parseCodexOAuth(parsed: Record<string, unknown> | null): CodexOAuthDete
   };
 }
 
-function authFileStamp(path: string) {
-  try {
-    const st = statSync(path, { throwIfNoEntry: false });
-    // A credentials manager can preserve size and mtime on replacement. Also track
-    // inode and change time, including a switch of CODEX_HOME itself.
-    if (st?.isFile()) return {
-      stamp: JSON.stringify([path, st.dev, st.ino, st.ctimeMs, st.mtimeMs, st.size]),
-      mtimeMs: st.mtimeMs,
-      changedMs: st.ctimeMs,
-    };
-  } catch {
-    // An unreadable or removed login must also retire any positive cache.
-  }
-  return { stamp: path, mtimeMs: 0, changedMs: 0 };
-}
-
 function retireQuotaSource(source: "codex" | "pi" | "agy"): void {
   const old = sourceInFlight.get(source);
   sourceInFlight.delete(source);
@@ -1150,34 +1148,40 @@ function retireQuotaSource(source: "codex" | "pi" | "agy"): void {
   old?.controller.abort();
 }
 
+/** O(1) `fs.watch` + 1.5s async-memoized revision across Codex/AGY/Pi auth files (0 sync syscalls when warm). */
+export function getWatchedUsageQuotaRevision(nowMs = Date.now()): number {
+  const home = fastHomeDir();
+  const codexPath = fastCodexAuthPath(home);
+  watchedRevisionGroup.getByKey(cachedWatchedKey, () => [codexPath, join(defaultPiHome(home), "agent", "auth.json")], { nowMs });
+  getWatchedAntigravityAuthStamp(home, { nowMs, onChange: onAgyWatchedChange });
+  return usageQuotaRevision;
+}
+
 /** Check before serving ANY snapshot, including Host's short-lived agent.usage read cache.
- * Unchanged reads only stat two paths. Neither the RPC key nor the cache retains tokens. */
+ * AGY (4 paths) and Pi (1 path) use `fs.watch` + async memoization (0 sync syscalls when warm). */
 export function getUsageQuotaRevision(force = false): number {
   return measureHostStage("usageIdentity", () => validateUsageIdentity(force));
 }
 
 function validateUsageIdentity(force: boolean): number {
-  const path = join(defaultCodexHome(), "auth.json");
-  const file = authFileStamp(path);
+  const home = fastHomeDir();
+  const path = fastCodexAuthPath(home);
+  const file = readFileStampSync(path);
   let codexChanged = false;
   if (force || file.stamp !== codexAuth?.stamp) {
     const parsed = readSmallJsonFile(path);
     const auth = parseCodexOAuth(parsed);
     const identity = JSON.stringify([nonEmptyString(parsed?.auth_mode), auth.isOAuth, auth.accountId, auth.accountLabel]);
     codexChanged = file.stamp !== codexAuth?.stamp || identity !== codexAuth.identity;
-    // On cold discovery we can use a current, anonymous local rate limit. Once a
-    // switch has been observed, neither file nor event timestamps prove ownership.
-    // Keep requiring an explicit ID across token rotation, logout and re-login.
     const requireAccountId = Boolean(codexAuth && (
       codexAuth.requireAccountId || identity !== codexAuth.identity || (codexChanged && !auth.accountId)
     ));
-    // A refreshed token invalidates the request, but a verified account ID allows
-    // continuity. A masked label alone is never proof of account ownership.
     const retained = codexChanged && auth.isOAuth && auth.accountId && codexAuth?.identity === identity
       ? sourceQuotaCache.get("codex") : undefined;
     const prevCodexStamp = codexAuth?.stamp;
     codexAuth = { ...file, identity, isOAuth: auth.isOAuth, requireAccountId };
     if (codexChanged) {
+      authJsonCache.clear();
       retireQuotaSource("codex");
       if (prevCodexStamp !== undefined) notifyExternalAccountCredentialChange("codex");
       if (retained?.whamVerified && retained.bars.length) setSourceQuotaCache("codex", {
@@ -1187,16 +1191,15 @@ function validateUsageIdentity(force: boolean): number {
       });
     }
   }
-  const agyStamp = computeAntigravityAuthStamp();
+  const agyStamp = getWatchedAntigravityAuthStamp(home, { forceSync: force, onChange: onAgyWatchedChange });
   if (agyAuthStamp !== undefined && agyStamp !== agyAuthStamp) {
     retireQuotaSource("agy");
     notifyExternalAccountCredentialChange("google");
   }
   agyAuthStamp = agyStamp;
-  const pi = authFileStamp(join(defaultPiHome(), "agent", "auth.json"));
-  // Pi's decision to delegate a matching account to Codex depends on both files.
-  if (codexChanged || pi.stamp !== piAuthStamp) {
-    piAuthStamp = pi.stamp;
+  const piStamp = piAuthWatcher.getByKey(home, () => [join(defaultPiHome(home), "agent", "auth.json")], { forceSync: force });
+  if (codexChanged || piStamp !== piAuthStamp) {
+    piAuthStamp = piStamp;
     retireQuotaSource("pi");
   }
   return usageQuotaRevision;
@@ -1419,16 +1422,10 @@ export async function readCodexRolloutRateLimits(
   const sessionsDir = join(codexHome, "sessions");
   if (!existsSync(sessionsDir)) return [];
 
-  const maxFiles = Math.max(
-    1,
-    Math.min(MAX_CODEX_ROLLOUT_FILES_LIMIT, opts?.maxFiles ?? DEFAULT_CODEX_ROLLOUT_MAX_FILES),
-  );
-  const tailBytes = Math.max(
-    MIN_CODEX_ROLLOUT_TAIL_BYTES,
-    Math.min(MAX_CODEX_ROLLOUT_TAIL_BYTES, opts?.tailBytes ?? DEFAULT_CODEX_ROLLOUT_TAIL_BYTES),
-  );
+  const maxFiles = Math.max(1, Math.min(MAX_CODEX_ROLLOUT_FILES_LIMIT, opts?.maxFiles ?? DEFAULT_CODEX_ROLLOUT_MAX_FILES));
+  const tailBytes = Math.max(MIN_CODEX_ROLLOUT_TAIL_BYTES, Math.min(MAX_CODEX_ROLLOUT_TAIL_BYTES, opts?.tailBytes ?? DEFAULT_CODEX_ROLLOUT_TAIL_BYTES));
   const targetSessionId = opts?.sessionId?.replace(/^codex:/i, "").trim() || undefined;
-  const authFile = authFileStamp(join(codexHome, "auth.json"));
+  const authFile = readFileStampSync(join(codexHome, "auth.json"));
   const minMtimeMs = Math.max(opts?.minMtimeMs ?? 0, authFile.mtimeMs);
   const files = await discoverCodexRolloutFiles(sessionsDir, maxFiles, targetSessionId, minMtimeMs);
 
@@ -1729,7 +1726,7 @@ export async function fetchCodexWhamQuotas(opts: {
  * skipping `api_key`, empty objects, and non-object entries.
  */
 export function detectPiOAuthProviders(piHome = defaultPiHome()): PiOAuthProvider[] {
-  const parsed = readSmallJsonFile(join(piHome, "agent", "auth.json"));
+  const parsed = readCachedSmallJsonFile(join(piHome, "agent", "auth.json"));
   if (!parsed) return [];
 
   const providers: PiOAuthProvider[] = [];
@@ -4581,14 +4578,16 @@ export function invalidateQuotaSourceCache(
 
   if (provider === "codex" || provider === "all") {
     codexAuth = codexAuth ? { ...codexAuth, stamp: "", requireAccountId: true } : undefined;
+    authJsonCache.clear();
     validateUsageIdentity(true);
   }
-  if (provider === "claude" || provider === "google") {
-    piAuthStamp = undefined;
+  if (provider === "claude" || provider === "google" || provider === "all") {
+    piAuthStamp = undefined; piAuthWatcher.invalidate({ dropStamp: true });
   }
   if (provider === "google" || provider === "all") {
-    agyAuthStamp = undefined;
+    agyAuthStamp = undefined; invalidateAntigravityAuthWatch({ dropStamp: true });
   }
+  watchedRevisionGroup.invalidate({ dropStamp: true });
   hostQuotasSnapshot = null; quotaProjectionMemo.clear();
   usageQuotaRevision += 1;
 
@@ -4614,9 +4613,8 @@ export function clearUsageCachesForTest(): void {
   windowInFlight.clear();
   quotaCacheEpoch += 1;
   for (const { controller } of sourceInFlight.values()) controller.abort();
-  codexAuth = undefined;
-  piAuthStamp = undefined;
-  agyAuthStamp = undefined;
+  codexAuth = undefined; piAuthStamp = undefined; agyAuthStamp = undefined;
+  piAuthWatcher.reset(); watchedRevisionGroup.reset(); resetAntigravityAuthWatchForTest(); authJsonCache.clear();
   usageQuotaRevision++;
   sourceQuotaCache.clear();
   sourceInFlight.clear();

@@ -1,6 +1,7 @@
 import type { ChatRow } from "./chatFold";
 import type { ThreadSegment } from "./chatThreadLedger";
 import { CHAT_MEASURED_TAIL_ROWS } from "./chatLayoutTelemetry";
+import { computeDampedUnmeasuredStride } from "./chatScrollSmoothness";
 
 // Matches chat-tools.css .bubble-row's intrinsic height and .t3-chat-column gap.
 // Estimates only stand in for unmeasured unmounted rows. Measured rows use real heights.
@@ -45,7 +46,12 @@ export function recordChatSlotHeight(cache: ChatSlotHeightCache, key: string, he
 
 export function estimateSlotStride(cache?: ChatSlotHeightCache): number {
   if (!cache || cache.measuredCount <= 0) return CHAT_WINDOW_DEFAULT_STRIDE_PX;
-  return Math.max(MIN_MEASURED_STRIDE_PX, Math.round(cache.measuredSum / cache.measuredCount) + CHAT_WINDOW_GAP_PX);
+  return computeDampedUnmeasuredStride(
+    cache.measuredSum,
+    cache.measuredCount,
+    CHAT_WINDOW_DEFAULT_STRIDE_PX,
+    CHAT_WINDOW_GAP_PX,
+  );
 }
 
 export function slotHeightWithGap(key: string, cache?: ChatSlotHeightCache): number {
@@ -313,7 +319,7 @@ export function locateChatPage(
   const botBuffer = hasAfter ? after!.top - viewport.bottom : Infinity;
   const avgStride = estimateSlotStride(cache);
   const slack = Math.max(0, mountedHeight - height);
-  const baseTrigger = Math.min(height * 0.5, (size * avgStride) / 4);
+  const baseTrigger = Math.min(height * 0.65, (size * avgStride) / 3);
   const triggerMargin = Math.max(1, slack > 0 ? Math.min(baseTrigger, slack * SLACK_TRIGGER_RATIO) : baseTrigger);
   const releaseMargin = Math.max(triggerMargin + HYSTERESIS_MIN_DEADBAND_PX, triggerMargin * HYSTERESIS_RELEASE_RATIO);
 

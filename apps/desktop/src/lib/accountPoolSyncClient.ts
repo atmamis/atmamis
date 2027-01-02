@@ -39,9 +39,11 @@ import { rpcCall } from "./relay";
 const PRIVACY_MASK_STORAGE_KEY = "atmamis.quotas.privacyMask";
 const ACCOUNT_POOL_SYNC_RPC_TIMEOUT_MS = 20_000;
 const EMPTY_EMAIL_MAP: ReadonlyMap<string, string> = new Map();
+const UNKNOWN_METHOD_RE = /unknown\s+method(?:\s*[:：]?\s*([a-z0-9_.-]+))?|method\s+not\s+found/i;
 
 // Volatile in-memory-only owner email cache (`${hostId}:${accountId}` -> raw email).
 let revealedEmails = new Map<string, string>();
+let legacyRevealUnsupportedHosts = new Map<string, string>();
 let privacyMaskEnabled = readInitialPrivacyMask();
 let revealSeq = 0;
 const revealInFlight = new Map<string, Promise<number>>();
@@ -89,6 +91,75 @@ export function useRevealedAccountEmails(): ReadonlyMap<string, string> {
   return useSyncExternalStore(subscribePoolSyncStore, () => revealedEmails, () => EMPTY_EMAIL_MAP);
 }
 
+/** Hosts whose `hostd` returned `unknown method accounts.revealLabels` (older version needing upgrade). */
+export function getLegacyRevealUnsupportedHosts(): ReadonlyMap<string, string> {
+  return legacyRevealUnsupportedHosts;
+}
+
+export function useLegacyRevealUnsupportedHosts(): ReadonlyMap<string, string> {
+  return useSyncExternalStore(subscribePoolSyncStore, () => legacyRevealUnsupportedHosts, () => legacyRevealUnsupportedHosts);
+}
+
+function recordLegacyRevealHost(hostId: string, hostName: string): void {
+  const cleanName = hostName.trim() || hostId;
+  if (legacyRevealUnsupportedHosts.get(hostId) === cleanName) return;
+  const next = new Map(legacyRevealUnsupportedHosts);
+  next.set(hostId, cleanName);
+  legacyRevealUnsupportedHosts = next;
+  emitPoolSyncStore();
+}
+
+function clearLegacyRevealHost(hostId: string): void {
+  if (!legacyRevealUnsupportedHosts.has(hostId)) return;
+  const next = new Map(legacyRevealUnsupportedHosts);
+  next.delete(hostId);
+  legacyRevealUnsupportedHosts = next;
+  emitPoolSyncStore();
+}
+
+/** Detects legacy `hostd` errors where a newer `accounts.sync.*` / `accounts.revealLabels` / `accounts.dedup` RPC is absent. */
+export function parseLegacyAccountPoolRpcError(err: unknown): { isLegacy: boolean; method?: string; rawMessage: string } {
+  const rawMessage = err instanceof Error ? err.message : typeof err === "string" ? err : String(err ?? "");
+  const code = typeof err === "object" && err !== null && "code" in err ? String((err as { code?: unknown }).code ?? "") : "";
+  const m = UNKNOWN_METHOD_RE.exec(rawMessage);
+  const isLegacy = Boolean(m) || code === "unknown_method" || code === "not_implemented";
+  return { isLegacy, ...(m?.[1] ? { method: m[1] } : {}), rawMessage };
+}
+
+/** Translates raw `unknown method accounts.*` RPC errors into actionable Chinese upgrade guidance. */
+export function formatAccountPoolRpcError(
+  err: unknown,
+  ctx: { hostName?: string; sourceHostName?: string; targetHostName?: string; action: "sync" | "dedup" | "reveal" },
+): { message: string; isLegacy: boolean } {
+  const parsed = parseLegacyAccountPoolRpcError(err);
+  if (!parsed.isLegacy) {
+    return { message: parsed.rawMessage || "操作失败", isLegacy: false };
+  }
+  const method = parsed.method ?? "";
+  if (ctx.action === "sync") {
+    const outdatedHost =
+      method === "accounts.sync.exportSealed" || method === "accounts.sync.exportBundle"
+        ? (ctx.sourceHostName || ctx.hostName || "来源电脑")
+        : (ctx.targetHostName || ctx.hostName || ctx.sourceHostName || "该电脑");
+    return {
+      isLegacy: true,
+      message: `「${outdatedHost}」的后台版本较旧，请先在「更新」页将其升级至最新版后即可跨设备同步账号池`,
+    };
+  }
+  if (ctx.action === "dedup") {
+    const hostLabel = ctx.hostName || "该电脑";
+    return {
+      isLegacy: true,
+      message: `「${hostLabel}」的后台版本较旧，请先在「更新」页将其升级至最新版后再合并重复账号`,
+    };
+  }
+  const hostLabel = ctx.hostName || "该电脑";
+  return {
+    isLegacy: true,
+    message: `「${hostLabel}」的后台版本较旧，在「更新」页升级至最新版后即可显示完整邮箱`,
+  };
+}
+
 export function getPrivacyMaskEnabled(): boolean {
   return privacyMaskEnabled;
 }
@@ -118,6 +189,7 @@ export function usePrivacyMask(): boolean {
 
 export function resetAccountPoolSyncStateForTest(): void {
   revealedEmails = new Map();
+  legacyRevealUnsupportedHosts = new Map();
   privacyMaskEnabled = false;
   revealInFlight.clear();
   try {
@@ -168,7 +240,13 @@ export async function revealOwnerAccountEmails(
             ACCOUNTS_RPC_TIMEOUT_MS,
             opts?.rpcCallImpl,
           );
-          if (!res || res.ok !== true || !res.sealed) return 0;
+          if (!res || res.ok !== true || !res.sealed) {
+            if (res && typeof res.error === "string" && parseLegacyAccountPoolRpcError(res.error).isLegacy) {
+              recordLegacyRevealHost(hostId, host.name || hostId);
+            }
+            return 0;
+          }
+          clearLegacyRevealHost(hostId);
           const opened = openAccountRevealLabels({
             hostId: res.hostId || hostId,
             sessionId: res.sessionId || sessionId,
@@ -186,7 +264,10 @@ export async function revealOwnerAccountEmails(
           revealedEmails = next;
           emitPoolSyncStore();
           return entries.length;
-        } catch {
+        } catch (err) {
+          if (parseLegacyAccountPoolRpcError(err).isLegacy) {
+            recordLegacyRevealHost(hostId, host.name || hostId);
+          }
           return 0;
         } finally {
           if (revealInFlight.get(flightKey) === job) revealInFlight.delete(flightKey);
@@ -243,6 +324,38 @@ export function resolveAccountDisplayIdentity(
     ...(acct.identityHint?.trim() ? { identityHint: acct.identityHint.trim() } : {}),
     isRevealed: false,
   };
+}
+
+/**
+ * Resolves an unmasked owner email for overview provider cards & detected ledger rows
+ * by matching the masked account label against revealed registered accounts on the same provider/host.
+ */
+export function resolveUnmaskedAccountLabel(
+  maskedAccount: string | undefined,
+  candidates: readonly Pick<RegisteredAccountView, "id" | "hostId" | "maskedEmail" | "label" | "isActive">[],
+  revealedMap: ReadonlyMap<string, string>,
+  privacyMask: boolean,
+): string | undefined {
+  if (privacyMask || revealedMap.size === 0 || candidates.length === 0) return maskedAccount;
+  const cleanMasked = (maskedAccount ?? "").trim();
+  const findEmail = (c: Pick<RegisteredAccountView, "id" | "hostId">): string | undefined =>
+    revealedMap.get(revealedEmailKey(c.hostId, c.id)) ?? revealedMap.get(revealedEmailKey("", c.id));
+  if (cleanMasked) {
+    for (const c of candidates) {
+      if ((c.maskedEmail ?? "").trim() === cleanMasked || (c.label ?? "").trim() === cleanMasked) {
+        const revealed = findEmail(c);
+        if (revealed) return revealed;
+      }
+    }
+  }
+  const activeEmails = new Set<string>();
+  for (const c of candidates) {
+    if (!c.isActive) continue;
+    const revealed = findEmail(c);
+    if (revealed) activeEmails.add(revealed);
+  }
+  if (activeEmails.size === 1) return [...activeEmails][0];
+  return maskedAccount;
 }
 
 export interface DuplicatePoolSummary {
@@ -367,10 +480,12 @@ export async function dedupAllHostsAccounts(
         hostCount += 1;
         totalMerged += res.mergedCount ?? 0;
       } else if (res?.error) {
-        errors.push(`${host.name}: ${res.error}`);
+        const fmt = formatAccountPoolRpcError(res.error, { hostName: host.name, action: "dedup" });
+        errors.push(fmt.isLegacy ? fmt.message : `${host.name}: ${fmt.message}`);
       }
     } catch (err) {
-      errors.push(`${host.name}: ${err instanceof Error ? err.message : String(err)}`);
+      const fmt = formatAccountPoolRpcError(err, { hostName: host.name, action: "dedup" });
+      errors.push(fmt.isLegacy ? fmt.message : `${host.name}: ${fmt.message}`);
     }
   }
   if (!privacyMaskEnabled) void revealOwnerAccountEmails(hosts, { provider, rpcCallImpl: opts?.rpcCallImpl });
@@ -385,6 +500,7 @@ export interface PairSyncResult {
   itemCount: number;
   accounts?: RegisteredAccountView[];
   error?: string;
+  isLegacyHostError?: boolean;
 }
 
 /**
@@ -396,49 +512,76 @@ export async function syncProviderPoolBetweenHosts(
   targetHost: HostQuotaTarget,
   opts?: { provider?: ManagedAccountProvider; accountIds?: string[]; rpcCallImpl?: RawRpcCaller },
 ): Promise<PairSyncResult> {
-  const begin = await invokePoolRpc<AccountsSyncBeginReceiveResult>(
-    targetHost.id,
-    "accounts.sync.beginReceive",
-    { sourceHostId: sourceHost.id, ...(opts?.provider ? { provider: opts.provider } : {}) },
-    ACCOUNT_POOL_SYNC_RPC_TIMEOUT_MS,
-    opts?.rpcCallImpl,
-  );
-  if (!begin?.ok || !begin.sessionId || !begin.recipientPublicKeyB64) {
-    return { ok: false, imported: 0, updated: 0, skipped: 0, itemCount: 0, error: begin?.error || "目标主机拒绝接收同步会话" };
+  let begin: AccountsSyncBeginReceiveResult;
+  try {
+    begin = await invokePoolRpc<AccountsSyncBeginReceiveResult>(
+      targetHost.id,
+      "accounts.sync.beginReceive",
+      { sourceHostId: sourceHost.id, ...(opts?.provider ? { provider: opts.provider } : {}) },
+      ACCOUNT_POOL_SYNC_RPC_TIMEOUT_MS,
+      opts?.rpcCallImpl,
+    );
+  } catch (err) {
+    const fmt = formatAccountPoolRpcError(err, { sourceHostName: sourceHost.name, targetHostName: targetHost.name, action: "sync" });
+    return { ok: false, imported: 0, updated: 0, skipped: 0, itemCount: 0, error: fmt.message, isLegacyHostError: fmt.isLegacy };
   }
-  const exported = await invokePoolRpc<AccountsSyncExportSealedResult>(
-    sourceHost.id,
-    "accounts.sync.exportSealed",
-    {
-      targetHostId: begin.targetHostId || targetHost.id,
-      sessionId: begin.sessionId,
-      recipientPublicKeyB64: begin.recipientPublicKeyB64,
-      ...(opts?.provider ? { provider: opts.provider } : {}),
-      ...(opts?.accountIds?.length ? { accountIds: opts.accountIds } : {}),
-    },
-    ACCOUNT_POOL_SYNC_RPC_TIMEOUT_MS,
-    opts?.rpcCallImpl,
-  );
+  if (!begin?.ok || !begin.sessionId || !begin.recipientPublicKeyB64) {
+    const fmt = begin?.error
+      ? formatAccountPoolRpcError(begin.error, { sourceHostName: sourceHost.name, targetHostName: targetHost.name, action: "sync" })
+      : { message: "目标主机拒绝接收同步会话", isLegacy: false };
+    return { ok: false, imported: 0, updated: 0, skipped: 0, itemCount: 0, error: fmt.message, isLegacyHostError: fmt.isLegacy };
+  }
+  let exported: AccountsSyncExportSealedResult;
+  try {
+    exported = await invokePoolRpc<AccountsSyncExportSealedResult>(
+      sourceHost.id,
+      "accounts.sync.exportSealed",
+      {
+        targetHostId: begin.targetHostId || targetHost.id,
+        sessionId: begin.sessionId,
+        recipientPublicKeyB64: begin.recipientPublicKeyB64,
+        ...(opts?.provider ? { provider: opts.provider } : {}),
+        ...(opts?.accountIds?.length ? { accountIds: opts.accountIds } : {}),
+      },
+      ACCOUNT_POOL_SYNC_RPC_TIMEOUT_MS,
+      opts?.rpcCallImpl,
+    );
+  } catch (err) {
+    const fmt = formatAccountPoolRpcError(err, { sourceHostName: sourceHost.name, targetHostName: sourceHost.name, action: "sync" });
+    return { ok: false, imported: 0, updated: 0, skipped: 0, itemCount: 0, error: fmt.message, isLegacyHostError: fmt.isLegacy };
+  }
   if (!exported?.ok) {
-    return { ok: false, imported: 0, updated: 0, skipped: 0, itemCount: 0, error: exported?.error || "来源主机导出加密包失败" };
+    const fmt = exported?.error
+      ? formatAccountPoolRpcError(exported.error, { sourceHostName: sourceHost.name, targetHostName: sourceHost.name, action: "sync" })
+      : { message: "来源主机导出加密包失败", isLegacy: false };
+    return { ok: false, imported: 0, updated: 0, skipped: 0, itemCount: 0, error: fmt.message, isLegacyHostError: fmt.isLegacy };
   }
   if (!exported.sealed || exported.itemCount === 0) {
     return { ok: true, imported: 0, updated: 0, skipped: 0, itemCount: 0 };
   }
-  const imported = await invokePoolRpc<AccountsSyncImportSealedResult>(
-    targetHost.id,
-    "accounts.sync.importSealed",
-    {
-      sourceHostId: exported.sourceHostId || sourceHost.id,
-      sessionId: begin.sessionId,
-      sealed: exported.sealed,
-      overwriteActive: false,
-    },
-    ACCOUNT_POOL_SYNC_RPC_TIMEOUT_MS,
-    opts?.rpcCallImpl,
-  );
+  let imported: AccountsSyncImportSealedResult;
+  try {
+    imported = await invokePoolRpc<AccountsSyncImportSealedResult>(
+      targetHost.id,
+      "accounts.sync.importSealed",
+      {
+        sourceHostId: exported.sourceHostId || sourceHost.id,
+        sessionId: begin.sessionId,
+        sealed: exported.sealed,
+        overwriteActive: false,
+      },
+      ACCOUNT_POOL_SYNC_RPC_TIMEOUT_MS,
+      opts?.rpcCallImpl,
+    );
+  } catch (err) {
+    const fmt = formatAccountPoolRpcError(err, { sourceHostName: sourceHost.name, targetHostName: targetHost.name, action: "sync" });
+    return { ok: false, imported: 0, updated: 0, skipped: 0, itemCount: exported.itemCount, error: fmt.message, isLegacyHostError: fmt.isLegacy };
+  }
   if (!imported?.ok) {
-    return { ok: false, imported: 0, updated: 0, skipped: 0, itemCount: exported.itemCount, error: imported?.error || "目标主机导入加密包失败" };
+    const fmt = imported?.error
+      ? formatAccountPoolRpcError(imported.error, { sourceHostName: sourceHost.name, targetHostName: targetHost.name, action: "sync" })
+      : { message: "目标主机导入加密包失败", isLegacy: false };
+    return { ok: false, imported: 0, updated: 0, skipped: 0, itemCount: exported.itemCount, error: fmt.message, isLegacyHostError: fmt.isLegacy };
   }
   if (Array.isArray(imported.accounts)) {
     applyHostAccountsUpdate(targetHost, imported.accounts, opts?.provider);
@@ -499,10 +642,13 @@ export async function syncProviderPoolAcrossHosts(
           updated += res.updated;
           skipped += res.skipped;
         } else if (res.error) {
-          errors.push(`${source.name} → ${target.name}：${res.error}`);
+          const msg = res.isLegacyHostError ? res.error : `${source.name} → ${target.name}：${res.error}`;
+          if (!errors.includes(msg)) errors.push(msg);
         }
       } catch (err) {
-        errors.push(`${source.name} → ${target.name}：${err instanceof Error ? err.message : String(err)}`);
+        const fmt = formatAccountPoolRpcError(err, { sourceHostName: source.name, targetHostName: target.name, action: "sync" });
+        const msg = fmt.isLegacy ? fmt.message : `${source.name} → ${target.name}：${fmt.message}`;
+        if (!errors.includes(msg)) errors.push(msg);
       }
     }
   }

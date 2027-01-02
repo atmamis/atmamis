@@ -238,10 +238,10 @@ function parseMembersJsonPayload(raw: string): Map<string, string> {
 }
 
 /** Reads `<brain>/<parentId>/.system_generated/swarm/members.json` when verified inside `geminiRoot`. */
-async function readSwarmMembersAsync(
+export async function readSwarmMembersAsync(
   parent: string,
   source: string | undefined,
-  geminiRoot: string,
+  geminiRoot = defaultGeminiRoot(),
 ): Promise<{ localVerified: boolean; found: boolean; workers: Map<string, string>; statSig?: string; brainDir?: string; canonicalRoot?: string }> {
   const paths = await resolveLocalBrainPaths(parent, source, geminiRoot);
   if (!paths) return { localVerified: false, found: false, workers: new Map() };

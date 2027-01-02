@@ -64,6 +64,7 @@ import {
   newerVersionOf,
   recordFleetPlan,
   resolveDisplayedHostVersion,
+  shouldShowToolNewerBadge,
   stagedVersionOf,
   summarizeFleetBanner,
   summarizeFleetToast,
@@ -444,7 +445,7 @@ export function HostToolCard({
   );
   const installed = tools ? DISPLAY_TOOLS.filter((t) => tools[t.id]) : [];
   const outdatedIds = computeOutdatedToolIds(tools, hostVer, hostTargetVer);
-  const guardView = describeHostGuard(tools);
+  const guardView = describeHostGuard(tools, hostVer || host.version);
   const effectiveAutoInstall = optimisticAutoInstall ?? guardView.autoInstall;
   const fleetBadge = effectiveFleetResult ? describeFleetResult(effectiveFleetResult) : null;
   const showLegacyBusyHint = isLegacyBusyHostdFailure(effectiveHostUpgrade);
@@ -553,10 +554,8 @@ export function HostToolCard({
     const hostdTerminal = id === "hostd" && !hostUpgradeActive ? effectiveHostUpgrade : undefined;
     const stagedVer = stagedVersionOf(tools, id);
     const deferredInGuard = Boolean(tools?.guard?.deferred?.includes(id));
-    const hasNewerBeyondStaged = Boolean(
-      newer && (!stagedVer || compareVersions(newer, stagedVer) > 0),
-    );
-
+    const hasNewerBeyondStaged = Boolean(newer && (!stagedVer || compareVersions(newer, stagedVer) > 0));
+    const showNewerBadge = shouldShowToolNewerBadge({ active: Boolean(active), queued: Boolean(queued), newer, stagedVersion: stagedVer });
     const showStaticStatus = !active && !queued && !hostdTerminal && !done;
     return (
       <span className="tool-actions">
@@ -569,21 +568,15 @@ export function HostToolCard({
               </span>
             ) : null}
             {stagedVer ? (
-              <span
-                className="tool-status-staged"
-                title={`v${stagedVer} 已校验并暂存，下次启动生效，不中断当前运行中的进程`}
-              >
+              <span className="tool-status-staged" title={`v${stagedVer} 已校验并暂存，下次启动生效，不中断当前运行中的进程`}>
                 <PackageCheck size={12} />
                 <span>已暂存 v{stagedVer}（下次启动生效）</span>
               </span>
             ) : null}
-            {hasNewerBeyondStaged && newer ? (
-              <span className="tool-newer">可更新到 {newer}</span>
-            ) : !stagedVer && !deferredInGuard && known ? (
-              <span className="faint">最新</span>
-            ) : null}
+            {!hasNewerBeyondStaged && !stagedVer && !deferredInGuard && known ? <span className="faint">最新</span> : null}
           </>
         ) : null}
+        {showNewerBadge && newer ? <span className="tool-newer">可更新到 {newer}</span> : null}
         {active ? (
           <span className="tool-status-busy" title={busyText}>
             {busyText}
@@ -674,6 +667,11 @@ export function HostToolCard({
             <RefreshCw size={12} className={checking ? "pk-spin" : undefined} />
             <span>{checking ? "检查中…" : "检查更新"}</span>
           </PocketButton>
+          {outdatedIds.includes("hostd") && guardView.supported && guardView.deferredEntries.length === 0 && effectiveFleetResult?.status !== "deferred" ? (
+            <PocketButton size="sm" variant="soft" data-testid={`host-force-restart-btn-${host.id}`} disabled={Boolean(job?.running) || hostUpgradeActive || fleetRunning} title="强制重启后台服务以完成更新，不会中断运行中的终端与智能体" onClick={() => void runHostForceUpdateNow()}>
+              <span>立即强制重启更新</span>
+            </PocketButton>
+          ) : null}
           {outdatedIds.length > 0 ? (
             <PocketButton
               size="sm"
@@ -803,12 +801,13 @@ export function HostToolCard({
               {effectiveFleetResult?.status !== "deferred" ? (
                 <PocketButton
                   size="sm"
-                  variant="soft"
+                  variant="primary"
                   data-testid={`host-force-update-btn-${host.id}`}
                   disabled={Boolean(job?.running) || hostUpgradeActive || fleetRunning}
+                  title="强制重启后台服务以完成更新，不会中断运行中的终端与智能体"
                   onClick={() => void runHostForceUpdateNow()}
                 >
-                  <span>立即强制更新</span>
+                  <span>立即强制重启更新</span>
                 </PocketButton>
               ) : null}
             </div>

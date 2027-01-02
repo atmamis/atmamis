@@ -14,6 +14,7 @@ import {
   ACCOUNT_KEY_HEX_LEN, ACCOUNT_RETRY_AFTER_MIN_MS, computeCanonicalEmailHash, deriveQuotaIdentityKey, sanitizeAccountLabel,
   type AgentQuotaBar, type ManagedAccountProvider,
 } from "@herdr-pocket/protocol";
+import { StampValidatedAuthCache, WatchedAuthStampGroup } from "./usageIdentityWatch.ts";
 
 const execFileAsync = promisify(execFile);
 const PRIVATE_DIR_MODE = 0o700;
@@ -114,6 +115,41 @@ export function computeAntigravityAuthStamp(homeDir = homedir()): string {
   }).join("|");
 }
 
+let agyWatchChangeHandler: (() => void) | null = null;
+const agyAuthStampWatcher = new WatchedAuthStampGroup({
+  onChange: () => {
+    agySummaryCache.clear();
+    try { agyWatchChangeHandler?.(); } catch { /* never break quota reads */ }
+  },
+});
+const agySummaryCache = new StampValidatedAuthCache<AgyOAuthSummary>();
+
+/**
+ * Memoized (`fs.watch` + 1.5s async `fs/promises.stat`) Antigravity auth stamp for hot `getUsageQuotaRevision()` paths.
+ * Warm hits perform 0 synchronous filesystem syscalls while directory watchers invalidate immediately on login/switch.
+ */
+export function getWatchedAntigravityAuthStamp(
+  homeDir = process.env.HOME || process.env.USERPROFILE || homedir(),
+  opts?: { forceSync?: boolean; nowMs?: number; onChange?: () => void },
+): string {
+  if (opts?.onChange) agyWatchChangeHandler = opts.onChange;
+  return agyAuthStampWatcher.getByKey(homeDir, () => resolveAntigravityTokenCandidates(homeDir), {
+    forceSync: opts?.forceSync,
+    nowMs: opts?.nowMs,
+  });
+}
+
+export function invalidateAntigravityAuthWatch(opts?: { dropStamp?: boolean }): void {
+  agySummaryCache.clear();
+  agyAuthStampWatcher.invalidate(opts);
+}
+
+export function resetAntigravityAuthWatchForTest(): void {
+  agyWatchChangeHandler = null;
+  agySummaryCache.clear();
+  agyAuthStampWatcher.reset();
+}
+
 function cleanPlan(raw: unknown): string | undefined {
   const s = nonEmpty(raw);
   return !s || MEANINGLESS_TIER_RE.test(s) ? undefined : s.replace(/\s+/g, " ").slice(0, MAX_AGY_PLAN_CHARS);
@@ -147,13 +183,22 @@ export function parseAntigravityTokenPayload(raw: string): {
 export function readAntigravityOAuthSummary(homeDir = homedir()): AgyOAuthSummary {
   let fallback: AgyOAuthSummary | null = null;
   for (const tokenPath of resolveAntigravityTokenCandidates(homeDir)) {
-    const raw = readSmallUtf8(tokenPath);
-    if (!raw) continue;
-    const info = parseAntigravityTokenPayload(raw);
-    const account = sanitizeAccountLabel(info.rawEmail);
-    const accountKey = deriveQuotaIdentityKey("google", info.rawEmail ?? info.upstreamId);
-    const summary: AgyOAuthSummary = { hasOAuth: true, ...(account ? { account } : {}), ...(accountKey ? { accountKey } : {}), plan: info.plan ?? "Antigravity", sourcePath: tokenPath };
-    if (info.hasIdentityFields && (account || accountKey)) return summary;
+    const summary = agySummaryCache.getOrRead(tokenPath, (p) => {
+      const raw = readSmallUtf8(p);
+      if (!raw) return { hasOAuth: false };
+      const info = parseAntigravityTokenPayload(raw);
+      const account = sanitizeAccountLabel(info.rawEmail);
+      const accountKey = deriveQuotaIdentityKey("google", info.rawEmail ?? info.upstreamId);
+      return {
+        hasOAuth: true,
+        ...(account ? { account } : {}),
+        ...(accountKey ? { accountKey } : {}),
+        plan: info.plan ?? "Antigravity",
+        sourcePath: p,
+      };
+    });
+    if (!summary.hasOAuth) continue;
+    if (summary.account || summary.accountKey) return summary;
     if (!fallback) fallback = summary;
   }
   return fallback ?? { hasOAuth: false };
