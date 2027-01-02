@@ -489,9 +489,24 @@ export function useSidebarViewportFit(opts: SidebarViewportFitOptions) {
       if (!rafId) applyFit();
     };
 
+    let lastListsHeight = Math.round(listsEl.getBoundingClientRect().height);
+    const onContainerResize = () => {
+      const nextHeight = Math.round(listsEl.getBoundingClientRect().height);
+      if (nextHeight !== lastListsHeight) {
+        lastListsHeight = nextHeight;
+        if (rafId && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        applyFit();
+        return;
+      }
+      scheduleFit();
+    };
+
     applyFit();
 
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleFit) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(onContainerResize) : null;
     if (ro) {
       ro.observe(listsEl);
       if (spacesBlock) ro.observe(spacesBlock);
@@ -504,7 +519,10 @@ export function useSidebarViewportFit(opts: SidebarViewportFitOptions) {
       if (agentsBody) mo.observe(agentsBody, { childList: true, subtree: true });
     }
 
+    window.addEventListener("resize", onContainerResize);
+
     return () => {
+      window.removeEventListener("resize", onContainerResize);
       if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
       ro?.disconnect();
       mo?.disconnect();

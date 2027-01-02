@@ -578,6 +578,7 @@ function foldEventsInternal(
   let lastBarrierResultIdCount = 0;
   const seenPromotedScopeCallsList: string[] = [];
   let lastBarrierPromotedScopeCallCount = 0;
+  const standaloneSystemIds = new Set<string>();
 
   const clearPriorStreaming = () => {
     if (activeStreamingRowIdx < 0) return;
@@ -767,14 +768,8 @@ function foldEventsInternal(
             const row = appendPeer(last?.type === "peer" ? last : undefined, peerEvent, peerEvent.peer!);
             if (row) rows.push({ type: "peer", ...row });
           } else {
-            rows.push({
-              type: "system",
-              id: e.id,
-              summary: structuredBlock.summary,
-              text: structuredBlock.text,
-              ts: e.ts,
-              pos: e.pos,
-            });
+            standaloneSystemIds.add(e.id);
+            rows.push({ type: "system", id: e.id, summary: structuredBlock.summary, text: structuredBlock.text, ts: e.ts, pos: e.pos });
           }
           break;
         }
@@ -1199,7 +1194,7 @@ function foldEventsInternal(
         break; // usage, turn_start: not shown
     }
   }
-  const grouped = groupToolsWithBarrier(rows, mode, lastBarrierEventIdx >= 0 ? lastBarrierRawRowCount : 0);
+  const grouped = groupToolsWithBarrier(rows, mode, lastBarrierEventIdx >= 0 ? lastBarrierRawRowCount : 0, standaloneSystemIds);
   const barrierCallIds =
     collectBarrierIds && lastBarrierEventIdx >= 0
       ? new Set(seenCallIdsList.slice(0, lastBarrierCallIdCount))
@@ -1535,6 +1530,7 @@ function groupToolsWithBarrier(
   rows: Row[],
   mode: ChatDisplayMode,
   barrierRawRowCount = 0,
+  standaloneSystemIds?: ReadonlySet<string>,
 ): { rows: Row[]; barrierGroupedRowCount: number } {
   const out: Row[] = [];
   let barrierGroupedRowCount = 0;
@@ -1606,7 +1602,7 @@ function groupToolsWithBarrier(
   };
   for (let rawIdx = 0; rawIdx < rows.length; rawIdx += 1) {
     const r = rows[rawIdx]!;
-    if (r.type === "tool" || (mode !== "expanded" && r.type === "system") || (mode === "compact" && r.type === "thinking")) {
+    if (r.type === "tool" || (mode !== "expanded" && r.type === "system" && !standaloneSystemIds?.has(r.id)) || (mode === "compact" && r.type === "thinking")) {
       pending.push(r);
     } else {
       flush();

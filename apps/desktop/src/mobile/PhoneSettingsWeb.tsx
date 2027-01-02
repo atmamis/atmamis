@@ -268,7 +268,7 @@ export function PhoneSettingsWeb({
             {panel === "appearance" ? (
               <>
                 <Choice label="明暗模式" selected={s.theme} values={THEMES} onChange={(theme) => updateSettings({ theme })} />
-                <PhoneColorPresets more={() => { setPanel(null); setDetail("themes"); }} />
+                <PhoneColorPresets more={() => setDetail("themes")} />
                 <strong>文字大小 · {Math.round(s.textScale * 100)}%</strong>
                 <Choice label="文字大小" values={{ small: "小", normal: "标准", large: "大", larger: "特大" }}
                   selected={scale} onChange={(key) => updateSettings({ textScale: SCALES[key] })} />
@@ -279,7 +279,7 @@ export function PhoneSettingsWeb({
                   <Toggle label="始终使用手机布局" value={s.h5LayoutMode === "mobile"}
                     set={(enabled) => updateSettings({ h5LayoutMode: enabled ? "mobile" : "auto" })} />
                 ) : null}
-                <ActiveAgentIconThemeRow compact onOpenMarketplace={() => { setPanel(null); setDetail("icon-themes"); }} />
+                <ActiveAgentIconThemeRow compact onOpenMarketplace={() => setDetail("icon-themes")} />
                 <StatusIndicatorSkinPicker />
                 <strong>跨端小窗默认显示</strong>
                 <Choice label="跨端小窗默认显示" values={PORTAL_MODES} selected={s.portalDisplayMode}

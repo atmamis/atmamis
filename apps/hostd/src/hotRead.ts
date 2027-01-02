@@ -24,9 +24,11 @@ export class HotRead<T> {
   private lastAny: { value: T; storedAt: number } | null = null;
   private ttl: number;
   private defaultSwr?: HotReadSwrOptions;
-  constructor(ttlMs: number, opts?: { swr?: HotReadSwrOptions }) {
+  private readonly now: () => number;
+  constructor(ttlMs: number, opts?: { swr?: HotReadSwrOptions; now?: () => number }) {
     this.ttl = ttlMs;
     this.defaultSwr = opts?.swr;
+    this.now = opts?.now ?? (() => performance.now());
   }
   drop(key: string) {
     this.entries.delete(key);
@@ -46,7 +48,7 @@ export class HotRead<T> {
     this.entries.set(key, entry);
     entry.promise.then(
       (value) => {
-        const storedAt = performance.now();
+        const storedAt = this.now();
         entry.inFlight = false;
         entry.until = storedAt + this.ttl;
         entry.lastValue = { value, storedAt };
@@ -68,7 +70,7 @@ export class HotRead<T> {
   get(key: string, load: () => Promise<T>): Promise<T> {
     if (this.defaultSwr) return this.getSwr(key, load, this.defaultSwr);
     const hit = this.entries.get(key);
-    if (hit && (hit.inFlight || performance.now() < hit.until)) return hit.promise;
+    if (hit && (hit.inFlight || this.now() < hit.until)) return hit.promise;
     return this.startLoad(key, load, hit).promise;
   }
   /**
@@ -76,7 +78,7 @@ export class HotRead<T> {
    * 0ms while coalescing one background refresh, and optionally bounds waits on key-change misses.
    */
   async getSwr(key: string, load: () => Promise<T>, opts?: HotReadSwrOptions): Promise<T> {
-    const now = performance.now();
+    const now = this.now();
     const staleMaxAgeMs = Math.max(0, Math.floor(opts?.staleMaxAgeMs ?? HOST_SWR_STALE_WINDOW_MS));
     const hit = this.entries.get(key);
     if (hit && now < hit.until && !hit.inFlight) return hit.promise;

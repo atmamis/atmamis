@@ -305,7 +305,9 @@ export const ExperimentalAssistantHub = memo(function ExperimentalAssistantHub({
                     ? (activeRoom.kind === "direct"
                         ? activeRoom.topicName || "专项助理 · 一对一"
                         : `${activeRoom.memberBotIds.length} 位助理 · ${ASSISTANT_ROOM_REPLY_MODES.find((m) => m.value === activeRoom.replyMode)?.label ?? "主理人回复"}`)
-                    : statusLine}
+                    : busy && !actionSummary.firstPendingSummary && !liveSummary.firstBlockedTitle
+                      ? (liveSummary.workingCount > 0 ? `${liveSummary.workingCount} 个会话运行中` : "处理中")
+                      : statusLine}
                 </Text>
               </View>
               <MaterialCommunityIcons name="chevron-down" size={18} color={p.muted} />

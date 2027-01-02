@@ -152,12 +152,6 @@ export const AssistantPhoneAccountRoster = memo(function AssistantPhoneAccountRo
     </PocketButton>
   );
   const subscriptions = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const pane = scroller.current;
-    if (!pane) return;
-    const target = focus === "subscriptions" ? subscriptions.current : null;
-    pane.scrollTop = target ? pane.scrollTop + target.getBoundingClientRect().top - pane.getBoundingClientRect().top : 0;
-  }, [assistantId, focus]);
   const own = useMemo(() => accounts.filter(a => a.assistantId === assistantId), [accounts, assistantId]);
   const byConnector = useMemo(() => new Map(connectors.map(c => [c.id, c])), [connectors]);
   // Services are configurable sources, not chat accounts. Only real accounts
@@ -167,6 +161,14 @@ export const AssistantPhoneAccountRoster = memo(function AssistantPhoneAccountRo
     return connectors.filter(c => !listed.has(c.id));
   }, [own, connectors]);
   useLayoutEffect(() => fitPhoneSourceRows(scroller.current), [editor, own, services, searchQuery]);
+  useLayoutEffect(() => {
+    const pane = scroller.current;
+    if (!pane || editor) return;
+    const target = focus === "subscriptions" ? subscriptions.current : null;
+    pane.scrollTop = target
+      ? Math.max(0, Math.floor(pane.scrollTop + target.getBoundingClientRect().top - pane.getBoundingClientRect().top))
+      : 0;
+  }, [assistantId, focus, editor]);
   const count = own.length + services.length;
   const allSelected = activeAccountId === null;
   const missingSelection = !allSelected && !own.some(a => a.id === activeAccountId);

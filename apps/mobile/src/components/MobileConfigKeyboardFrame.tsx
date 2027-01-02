@@ -12,24 +12,35 @@ const Platform = RN.Platform ?? ({ OS: "web" } as typeof RN.Platform);
 const useWindowDimensions = RN.useWindowDimensions ?? (() => ({ width: 390, height: 844 }));
 
 let useSafeAreaInsetsImpl: () => { top: number; bottom: number; left: number; right: number } = () => ({ top: 0, bottom: 0, left: 0, right: 0 });
-try {
-  if (typeof require === "function") {
+if (typeof require === "function") {
+  try {
     const sa = require("react-native-safe-area-context") as { useSafeAreaInsets?: typeof useSafeAreaInsetsImpl };
     if (typeof sa?.useSafeAreaInsets === "function") useSafeAreaInsetsImpl = sa.useSafeAreaInsets;
+  } catch {
+    // Minimal CJS test stubs without safe-area native module fall back to zero insets.
   }
-} catch {
-  // Minimal Node ESM test stubs without safe-area native module fall back to zero insets.
+} else {
+  void import("react-native-safe-area-context")
+    .then((sa) => {
+      if (typeof sa?.useSafeAreaInsets === "function") useSafeAreaInsetsImpl = sa.useSafeAreaInsets;
+    })
+    .catch(() => undefined);
 }
-const useSafeAreaInsets = useSafeAreaInsetsImpl;
 
 let useHeaderHeightImpl: () => number = () => 0;
-try {
-  if (typeof require === "function") {
+if (typeof require === "function") {
+  try {
     const navMod = require("expo-router/react-navigation") as { useHeaderHeight?: () => number };
     if (typeof navMod?.useHeaderHeight === "function") useHeaderHeightImpl = navMod.useHeaderHeight;
+  } catch {
+    // Minimal CJS test stubs without react-navigation fall back to 0 header height.
   }
-} catch {
-  // Minimal Node ESM test stubs without react-navigation fall back to 0 header height.
+} else {
+  void import("expo-router/react-navigation")
+    .then((navMod) => {
+      if (typeof navMod?.useHeaderHeight === "function") useHeaderHeightImpl = navMod.useHeaderHeight;
+    })
+    .catch(() => undefined);
 }
 
 export const CONFIG_SCROLL_FRAME_STYLE: ViewStyle = {
@@ -43,7 +54,7 @@ export const CONFIG_SCROLL_FRAME_STYLE: ViewStyle = {
  * already consumes the Home Indicator inset, so passing `safeBottomInset: 0` avoids double padding.
  */
 export function useConfigScrollBottomPad(): number {
-  const insets = useSafeAreaInsets();
+  const insets = useSafeAreaInsetsImpl();
   const { height } = useWindowDimensions();
   const platform = Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : "web";
   return solveMobileBottomBoundary({

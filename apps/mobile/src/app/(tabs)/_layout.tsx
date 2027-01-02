@@ -74,6 +74,11 @@ const screenOptions = {
   tabBarHideOnKeyboard: Platform.OS === "android",
 };
 
+const ASSISTANT_TAB_OPTIONS = { title: PHONE_LABELS.assistant };
+const AGENTS_TAB_OPTIONS = { title: PHONE_LABELS.agents };
+const DEVICES_TAB_OPTIONS = { title: PHONE_LABELS.devices };
+const SETTINGS_TAB_OPTIONS = { title: "设置" };
+
 const renderPhoneBar = (props: BottomTabBarProps) => <V3TabBarWithBackdrop {...props} />;
 
 export default function TabsLayout() {
@@ -83,10 +88,10 @@ export default function TabsLayout() {
   return (
     <>
       <Tabs backBehavior="history" tabBar={renderPhoneBar} screenOptions={screenOptions}>
-        <Tabs.Screen name="index" listeners={ASSISTANT_TAB_LISTENERS} options={{ title: PHONE_LABELS.assistant }} />
-        <Tabs.Screen name="agents" listeners={AGENTS_TAB_LISTENERS} options={{ title: PHONE_LABELS.agents }} />
-        <Tabs.Screen name="devices" options={{ title: PHONE_LABELS.devices }} />
-        <Tabs.Screen name="settings" options={{ title: "设置" }} />
+        <Tabs.Screen name="index" listeners={ASSISTANT_TAB_LISTENERS} options={ASSISTANT_TAB_OPTIONS} />
+        <Tabs.Screen name="agents" listeners={AGENTS_TAB_LISTENERS} options={AGENTS_TAB_OPTIONS} />
+        <Tabs.Screen name="devices" options={DEVICES_TAB_OPTIONS} />
+        <Tabs.Screen name="settings" options={SETTINGS_TAB_OPTIONS} />
       </Tabs>
       <UpdatePrompt />
       <MobileAssistantOnboardingModal />

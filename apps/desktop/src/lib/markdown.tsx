@@ -15,7 +15,7 @@ import { IN_APP_LINK_TITLE_HINT, openChatOrDocUrl, useRemoteLinkSource } from ".
 import { findRemoteAddresses, type RemoteLinkSource } from "./remoteLinkRouter";
 import { useActiveColorScheme } from "./colorScheme";
 import { isMarkdownFenceClosed, isMermaidFenceLanguage } from "./mermaidRenderer";
-import { getMermaidDiagramRenderer } from "./mermaidRendererRegistry";
+import { useMermaidDiagramRenderer } from "./mermaidRendererRegistry";
 import {
   isSafeImageUrl,
   isSafeLinkUrl,
@@ -70,7 +70,7 @@ function CodeFence({
   streaming?: boolean;
 }) {
   const source = useRemoteLinkSource();
-  const MermaidRenderer = getMermaidDiagramRenderer();
+  const MermaidRenderer = useMermaidDiagramRenderer();
   if (isMermaidFenceLanguage(lang) && !(source && findRemoteAddresses(code).length) && MermaidRenderer) {
     return <MermaidRenderer code={code} streaming={Boolean(streaming)} />;
   }
