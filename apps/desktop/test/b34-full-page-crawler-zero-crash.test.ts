@@ -335,9 +335,10 @@ describe("b34 Full-App Page Crawler & Zero-Crash QA Gate", () => {
     t.after(async () => { await page.close(); });
 
     await page.setViewport(DESKTOP_WIDTH_PX, DESKTOP_HEIGHT_PX);
-    await page.goto(staticServer.url);
+    await page.goto(`${staticServer.url}__seed__?pass=desktop-light`);
+    await page.waitFor(`Boolean(document.body?.dataset?.crawlerSeed)`, STEP_WAIT_TIMEOUT_MS);
     await page.evalJson(buildSessionSeedScript(mockRelay.url, "light", false));
-    await page.goto(staticServer.url);
+    await page.goto(`${staticServer.url}?pass=desktop-light`);
     await page.waitFor(
       `document.body && document.body.innerText.trim().length >= ${MIN_BOOT_TEXT_LEN} && document.querySelectorAll(".v3-space").length >= 2`,
       BOOT_WAIT_TIMEOUT_MS,
@@ -666,6 +667,8 @@ describe("b34 Full-App Page Crawler & Zero-Crash QA Gate", () => {
     }
 
     // 6. Dark Theme Desktop full reload + smoke verification
+    await page.goto(`${staticServer.url}__seed__?pass=desktop-dark`);
+    await page.waitFor(`Boolean(document.body?.dataset?.crawlerSeed)`, STEP_WAIT_TIMEOUT_MS);
     await page.evalJson(buildSessionSeedScript(mockRelay.url, "dark", false));
     await page.goto(`${staticServer.url}?pass=desktop-dark`);
     await page.waitFor(
@@ -693,7 +696,8 @@ describe("b34 Full-App Page Crawler & Zero-Crash QA Gate", () => {
 
     for (const theme of ["light", "dark"] as const) {
       await page.setViewport(MOBILE_WIDTH_PX, MOBILE_HEIGHT_PX);
-      await page.goto(`${staticServer.url}?seed=mobile-${theme}`);
+      await page.goto(`${staticServer.url}__seed__?pass=mobile-${theme}`);
+      await page.waitFor(`Boolean(document.body?.dataset?.crawlerSeed)`, STEP_WAIT_TIMEOUT_MS);
       await page.evalJson(buildSessionSeedScript(mockRelay.url, theme, true));
       await page.goto(`${staticServer.url}?pass=mobile-${theme}`);
       await page.waitFor(

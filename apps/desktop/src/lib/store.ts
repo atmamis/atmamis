@@ -368,11 +368,15 @@ export function createStore<T>(initial: T, project?: (prev: T, next: T) => T) {
     };
   };
   const use = <U,>(selector: (s: T) => U): U => {
-    const cacheRef = useRef<{ has: boolean; value: U }>({ has: false, value: undefined as U });
+    const cacheRef = useRef<{ has: boolean; value: U }>({ has: false, value: undefined as U }) as
+      | { current?: { has: boolean; value: U } }
+      | undefined;
     const getSnapshot = () => {
       const next = selector(state);
-      if (cacheRef.current.has && isSnapshotShallowEqual(cacheRef.current.value, next)) {
-        return cacheRef.current.value;
+      const cached = cacheRef?.current;
+      if (!cached) return next;
+      if (cached.has && isSnapshotShallowEqual(cached.value, next)) {
+        return cached.value;
       }
       cacheRef.current = { has: true, value: next };
       return next;

@@ -193,6 +193,14 @@ export async function ensureFreshProductionDistDir() {
 export async function startStaticDistServer(distDir) {
   const server = http.createServer((req, res) => {
     const rawUrl = (req.url || "/").split("?")[0];
+    if (rawUrl === "/__seed__") {
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end('<!doctype html><html><head><title>seed</title></head><body data-crawler-seed="1"></body></html>');
+      return;
+    }
     const rel = rawUrl === "/" ? "index.html" : rawUrl.replace(/^\/+/, "");
     const safePath = path.resolve(distDir, rel);
     const inDist = safePath === distDir || safePath.startsWith(distDir + path.sep);
