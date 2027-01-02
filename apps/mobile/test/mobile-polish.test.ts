@@ -99,9 +99,12 @@ test("Polish-1: assistant cards, bubbles, composer, and tab bar match PC minimal
   assert.ok(/<AgentLink\b/.test(indexSrc));
   assert.ok(/function Composer[\s\S]*?borderWidth:\s*1,[\s\S]*?borderColor:\s*p\.divider,[\s\S]*?shadowOpacity:\s*p\.dark\s*\?\s*0\.2\s*:\s*0\.06/.test(indexSrc));
 
-  // Tab bar hairline divider border
-  assert.ok(/borderTopWidth:\s*StyleSheet\.hairlineWidth/.test(tabsLayoutSrc));
-  assert.ok(/borderTopColor:\s*p\.divider/.test(tabsLayoutSrc));
+  // Floating Liquid Glass tab bar via ExperimentalTabBar + PocketGlassSurface hairline border
+  const expTabBarSrc = await readMobile("../src/components/experimental/ExperimentalTabBar.tsx");
+  const glassSrc = await readMobile("../src/components/PocketGlassSurface.tsx");
+  assert.ok(/ExperimentalTabBar/.test(tabsLayoutSrc));
+  assert.ok(/PocketGlassSurface/.test(expTabBarSrc));
+  assert.ok(/StyleSheet\.hairlineWidth/.test(glassSrc));
 });
 
 // ---------------------------------------------------------------------------

@@ -738,7 +738,7 @@ test("B-MTH-04: all mobile status and space renderers pass active Palette (p), n
     "apps/mobile/src/components/ui.tsx",
     "apps/mobile/src/components/chat.tsx",
     "apps/mobile/src/components/subagents.tsx",
-    "apps/mobile/src/app/(tabs)/agents.tsx",
+    "apps/mobile/src/components/MobileQuickSessionStrip.tsx",
     "apps/mobile/src/app/agent/[key].tsx",
   ];
   const allUiFiles = [
@@ -911,41 +911,42 @@ test("B-MTH-05: runColors(r, theme?), TermScreen, and detail.tsx terminal chrome
 // B-MTH-06: Settings Appearance Preview & Theme Picker Follow Active Theme Pack
 // ---------------------------------------------------------------------------
 
-test("B-MTH-06: settings.tsx ThemeTile appearance preview derives colors from active theme pack / Palette with zero hardcoded pink/plum hexes", () => {
+test("B-MTH-06: settings.tsx & ExperimentalSettingsScreen appearance preview derive colors from active theme pack / Palette with zero hardcoded pink/plum hexes", () => {
   const settingsCode = stripJsCommentsPreserveStrings(
     readFileSync(path.join(REPO_ROOT, "apps/mobile/src/app/(tabs)/settings.tsx"), "utf8"),
   );
+  const expSettingsCode = stripJsCommentsPreserveStrings(
+    readFileSync(path.join(REPO_ROOT, "apps/mobile/src/components/experimental/ExperimentalSettingsScreen.tsx"), "utf8"),
+  );
 
-  for (const forbidden of [
-    "#FFF6F9",
-    "#FFC2D6",
-    "#F1E4EC",
-    "#B8336A",
-    "#27212F",
-    "#FF7EA8",
-    "#3A3246",
-    "#C9B6F7",
-  ]) {
-    assert.equal(
-      settingsCode.toLowerCase().includes(forbidden.toLowerCase()),
-      false,
-      `apps/mobile/src/app/(tabs)/settings.tsx must not hardcode legacy preview color ${forbidden}`,
-    );
+  for (const [label, code] of [
+    ["apps/mobile/src/app/(tabs)/settings.tsx", settingsCode],
+    ["apps/mobile/src/components/experimental/ExperimentalSettingsScreen.tsx", expSettingsCode],
+  ] as const) {
+    for (const forbidden of [
+      "#FFF6F9",
+      "#FFC2D6",
+      "#F1E4EC",
+      "#B8336A",
+      "#27212F",
+      "#FF7EA8",
+      "#3A3246",
+      "#C9B6F7",
+    ]) {
+      assert.equal(
+        code.toLowerCase().includes(forbidden.toLowerCase()),
+        false,
+        `${label} must not hardcode legacy preview color ${forbidden}`,
+      );
+    }
   }
 
-  const themeTileIdx = settingsCode.indexOf("function ThemeTile");
-  assert.ok(themeTileIdx >= 0, "settings.tsx must define ThemeTile");
-  const themeTileSrc = settingsCode.slice(themeTileIdx);
-
-  const themeChoiceIdx = settingsCode.indexOf("function ThemeChoice");
-  const themeChoiceSrc =
-    themeChoiceIdx >= 0 ? settingsCode.slice(themeChoiceIdx, settingsCode.indexOf("function ColorThemePickerRow")) : "";
-  const combinedAppearanceSrc = `${themeChoiceSrc}\n${themeTileSrc}`;
-
   assert.ok(
-    /(?:getActiveMobileThemePack|makePalette|activePack|preview\.light|preview\.dark|pack\.preview)/.test(
-      combinedAppearanceSrc,
-    ),
-    "settings.tsx ThemeChoice / ThemeTile must derive light & dark preview swatches from the active theme pack or makePalette",
+    /ExperimentalSettingsScreen/.test(settingsCode),
+    "settings.tsx must delegate to ExperimentalSettingsScreen",
+  );
+  assert.ok(
+    /(?:PHONE_PRESETS|getAvailableMobileThemes|usePalette)/.test(expSettingsCode),
+    "ExperimentalSettingsScreen must derive theme presets and swatches from active theme pack / Palette",
   );
 });

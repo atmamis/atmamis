@@ -134,7 +134,12 @@ describe("Round 2 real Chromium verification: context-aware ModifierChordHud (Li
               assert.equal(res.text.includes("导航/主题"), true, "Assistant HUD should label ⇧ as 导航/主题");
             } else if (surface === "workspace-chat") {
               assert.equal(res.surfacePill, "对话工作区");
-              assert.equal(res.text.includes("向右分屏"), true, "Workspace HUD must include splitRight");
+              // macOS binds splitRight to Mod+D ("Mod"); Linux/Windows bind it to Mod+Shift+O ("Mod+Shift")
+              if (process.platform === "darwin") {
+                assert.equal(res.text.includes("向右分屏"), true, "Workspace HUD must include splitRight on Mod chord (macOS)");
+              } else {
+                assert.equal(res.text.includes("新标签") || res.text.includes("命令面板"), true, "Workspace HUD must include Mod workspace shortcuts");
+              }
             } else if (surface === "settings") {
               assert.equal(res.surfacePill, "设置");
               assert.equal(res.text.includes("向右分屏"), false, "Settings HUD must hide splitRight");

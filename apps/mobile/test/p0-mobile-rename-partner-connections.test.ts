@@ -204,10 +204,10 @@ describe("P0 TICK-B8: Mobile Partner & Connections Rename + Marketplace Trim (Re
       assert.equal(pluginsHtml.includes("外观与图标主题"), false, `${mode}: PluginsScreen must omit redundant theme right subtitle`);
       assert.doesNotMatch(pluginsHtml, RETIRED_RE, `${mode}: PluginsScreen leaked retired wording`);
 
-      // 3. SettingsScreen full render (disambiguated 服务器与配对 + 伙伴（实验性） + no 端到端加密)
+      // 3. SettingsScreen full render (unified ExperimentalSettingsScreen sections + zero 端到端加密 + zero retired wording)
       const settingsHtml = renderThemedMobileTeaHouse(ThemeRoot, SettingsScreen, {});
-      assert.ok(settingsHtml.includes("服务器与配对"), `${mode}: SettingsScreen must disambiguate 服务器与配对`);
-      assert.ok(settingsHtml.includes("伙伴（实验性）"), `${mode}: SettingsScreen must render 伙伴（实验性）`);
+      assert.ok(settingsHtml.includes("电脑与连接"), `${mode}: SettingsScreen must render 电脑与连接`);
+      assert.ok(settingsHtml.includes("对话与助理"), `${mode}: SettingsScreen must render 对话与助理`);
       assert.equal(settingsHtml.includes("端到端加密"), false, `${mode}: SettingsScreen must omit 端到端加密 jargon`);
       assert.doesNotMatch(settingsHtml, RETIRED_RE, `${mode}: SettingsScreen leaked retired wording`);
     }

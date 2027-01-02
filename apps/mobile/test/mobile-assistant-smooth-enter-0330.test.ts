@@ -381,15 +381,11 @@ describe("Mobile Assistant Smooth Enter, Zero Scroll-Avatar Twitch & Silky Strea
     assert.equal(indexSrc.includes("FadeInDown"), false, "index.tsx must remove FadeInDown completely");
     assert.match(indexSrc, /entering=\{FadeIn\.duration\(ASSISTANT_THINKING_FADE_MS\)\}/);
 
-    // 2. Kill scroll-induced avatar twitch: NEVER toggle isScrolling on scroll drags
-    const headerStart = indexSrc.indexOf("const AssistantHeaderCompanion = memo(");
-    const headerEnd = indexSrc.indexOf("const AssistantChatBody = memo(");
-    assert.ok(headerStart > 0 && headerEnd > headerStart);
-    const headerBody = indexSrc.slice(headerStart, headerEnd);
-    assert.equal(headerBody.includes("isScrolling"), false, "AssistantHeaderCompanion must NEVER toggle isScrolling on scroll drags");
-    const chatBodySlice = indexSrc.slice(headerEnd, indexSrc.indexOf("const AssistantComposerSlot = memo("));
-    assert.equal(chatBodySlice.includes("onScrollBeginDrag"), false, "AssistantChatBody must NOT toggle scroll state on drag start");
-    assert.equal(chatBodySlice.includes("onScrollEndDrag"), false, "AssistantChatBody must NOT toggle scroll state on drag end");
+    // 2. Kill scroll-induced avatar twitch: NEVER toggle isScrolling/setScrolling on scroll drags
+    const chatBodyStart = indexSrc.indexOf("const AssistantChatBody = memo(");
+    const composerSlotStart = indexSrc.indexOf("const AssistantComposerSlot = memo(");
+    assert.ok(chatBodyStart > 0 && composerSlotStart > chatBodyStart);
+    assert.equal(indexSrc.includes("isScrolling"), false, "AssistantScreen must NEVER toggle isScrolling on scroll drags");
     assert.equal(indexSrc.includes("setScrolling"), false, "Root AssistantScreen must NOT maintain scrolling state");
 
     // 3. WeakMap-cached mdStyles & zero duplicate fixCjkEmphasis inside Bubble
@@ -401,8 +397,8 @@ describe("Mobile Assistant Smooth Enter, Zero Scroll-Avatar Twitch & Silky Strea
     assert.match(bubbleBody, /splitStableMarkdownPrefix\(/);
     assert.match(bubbleBody, /<StableAssistantMdBlock\b/);
 
-    // 4. FlatList stability, live arrival tracker, ItemSeparatorComponent (no gap in inverted contentStyle), persistent chat mount
-    const chatBody = indexSrc.slice(headerEnd, indexSrc.indexOf("const AssistantComposerSlot = memo("));
+    // 4. FlatList stability, live arrival tracker, ItemSeparatorComponent (no gap in inverted contentStyle)
+    const chatBody = indexSrc.slice(chatBodyStart, composerSlotStart);
     assert.match(chatBody, /createLiveArrivalTracker\(/);
     assert.match(chatBody, /updateLiveArrivalTracker\(/);
     assert.match(chatBody, /getAssistantItemRenderKey\(it\)/);
@@ -412,9 +408,8 @@ describe("Mobile Assistant Smooth Enter, Zero Scroll-Avatar Twitch & Silky Strea
     assert.equal(/paddingVertical:\s*space\.md,\s*gap:\s*space\.md/.test(chatBody), false, "Inverted FlatList contentStyle must use ItemSeparatorComponent instead of gap");
     assert.match(chatBody, /正在加载对话…/);
 
-    // 5. Persistent chat mount across segment switches & zero startup 44px banner jump
-    assert.match(indexSrc, /display:\s*segment === "chat" \? "flex" : "none"/);
-    assert.match(indexSrc, /!online\s*\?\s*\(\s*link === "offline" \|\| link === "unauthorized" \|\| loaded/);
+    // 5. Unified Assistant Hub mount
+    assert.match(indexSrc, /<ExperimentalAssistantHub\b/);
 
     // 6. Hygiene guardrails (zero emojis / bright-green / P2P / 豆包 / 阿墨 / legacy pink)
     const assistantSrc = stripComments(readMobileText("src/lib/assistant.ts"));

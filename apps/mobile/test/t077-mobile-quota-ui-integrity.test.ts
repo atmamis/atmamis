@@ -428,13 +428,28 @@ test("3. Compiled <MobileQuotasModal /> renders 25% remaining fill, non-stale po
   ).map((n) => (n.props.style as { width: string }).width);
   assert.deepEqual(fills, ["25%", "0%"]);
 
+  // Single-host group exposes explicit 登记 button that dispatches accounts.capture on that host
+  const singleHostState = {
+    ...modalState,
+    onlineHosts: [onlineHosts[0]!],
+    aggregated: {
+      ...modalState.aggregated,
+      hosts: [modalState.aggregated.hosts[0]!],
+      groups: [{ ...group, hostId: "A", hostIds: ["A"], hostName: "工作站A", hostNames: ["工作站A"] }],
+    },
+  };
+  const singleTree = host.render(MobileQuotasModal as unknown as (p: Record<string, unknown>) => unknown, {
+    visible: true,
+    state: singleHostState,
+    onDismiss: () => {},
+  });
   const captureButtons = findNodes(
-    tree,
+    singleTree,
     (n) => typeof n.props?.accessibilityLabel === "string" && n.props.accessibilityLabel.startsWith("登记当前 "),
   );
-  assert.equal(captureButtons.length, 2);
+  assert.equal(captureButtons.length, 1);
   for (const btn of captureButtons) (btn.props.onPress as () => void)();
-  assert.deepEqual(capturedHosts, ["A", "B"]);
+  assert.deepEqual(capturedHosts, ["A"]);
 
   // Inspect raw AccountRow JSX keys before & after expanding the folded drawer (same hook slot).
   host.beginRender();

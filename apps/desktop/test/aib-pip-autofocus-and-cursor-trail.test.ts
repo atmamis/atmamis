@@ -696,9 +696,6 @@ describe("3. Real Headless Chrome rendering: persistent virtual cursor + live <c
       probe.on("error", rejectPort);
     });
     const viteCacheDir = mkdtempSync(path.join(tmpdir(), "hp-vite-cursor-trail-"));
-    t.after(() => {
-      rmSync(viteCacheDir, { recursive: true, force: true });
-    });
 
     const harnessVirtualUrl = "/__cursor_trail_harness__.tsx";
     const harnessResolvedId = path.join(DESKTOP_ROOT, "__cursor_trail_harness__.tsx");
@@ -795,6 +792,8 @@ describe("3. Real Headless Chrome rendering: persistent virtual cursor + live <c
         host: "127.0.0.1",
         port: vitePort,
         strictPort: true,
+        hmr: false,
+        watch: null,
         fs: { allow: [REPO_ROOT, path.dirname(DESKTOP_PKG_PATH)] },
       },
       optimizeDeps: { noDiscovery: false },
@@ -835,8 +834,35 @@ describe("3. Real Headless Chrome rendering: persistent virtual cursor + live <c
       ],
     });
     await viteServer.listen();
+    let chrome: ReturnType<typeof spawn> | null = null;
+    let ws: WebSocket | null = null;
+    let userDataDir = "";
     t.after(async () => {
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
+      if (chrome) {
+        try {
+          chrome.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        chrome.stderr?.removeAllListeners();
+        chrome.stderr?.destroy();
+        chrome.unref();
+      }
+      try {
+        (viteServer.httpServer as { closeAllConnections?: () => void } | null)?.closeAllConnections?.();
+      } catch {
+        // ignore
+      }
       await viteServer.close();
+      if (userDataDir) {
+        rmSync(userDataDir, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
+      }
+      rmSync(viteCacheDir, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
     });
     const addr = viteServer.httpServer!.address() as AddressInfo;
     const harnessUrl = `http://127.0.0.1:${addr.port}/__harness__.html`;
@@ -851,8 +877,8 @@ describe("3. Real Headless Chrome rendering: persistent virtual cursor + live <c
       probe.on("error", rejectPort);
     });
 
-    const userDataDir = mkdtempSync(path.join(tmpdir(), "hp-chrome-cursor-trail-"));
-    const chrome = spawn(
+    userDataDir = mkdtempSync(path.join(tmpdir(), "hp-chrome-cursor-trail-"));
+    chrome = spawn(
       chromeBin,
       [
         "--headless=new",
@@ -867,14 +893,6 @@ describe("3. Real Headless Chrome rendering: persistent virtual cursor + live <c
       ],
       { stdio: ["ignore", "ignore", "pipe"] },
     );
-    t.after(() => {
-      try {
-        chrome.kill("SIGKILL");
-      } catch {
-        // ignore
-      }
-      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
-    });
 
     // Wait for Chrome DevTools JSON endpoint
     let wsUrl = "";
@@ -897,17 +915,10 @@ describe("3. Real Headless Chrome rendering: persistent virtual cursor + live <c
     }
     assert.ok(wsUrl, "Chrome DevTools WebSocket endpoint must come online");
 
-    const ws = new WebSocket(wsUrl);
+    ws = new WebSocket(wsUrl);
     await new Promise<void>((resolveOpen, rejectOpen) => {
-      ws.addEventListener("open", () => resolveOpen(), { once: true });
-      ws.addEventListener("error", () => rejectOpen(new Error("CDP WebSocket open failed")), { once: true });
-    });
-    t.after(() => {
-      try {
-        ws.close();
-      } catch {
-        // ignore
-      }
+      ws!.addEventListener("open", () => resolveOpen(), { once: true });
+      ws!.addEventListener("error", () => rejectOpen(new Error("CDP WebSocket open failed")), { once: true });
     });
 
     let cdpId = 0;

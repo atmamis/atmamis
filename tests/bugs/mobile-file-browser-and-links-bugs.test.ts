@@ -37,6 +37,7 @@ const MOCK_PATH = path.resolve(REPO_ROOT, "apps/mobile/src/lib/mock.ts");
 const MOBILE_PKG_PATH = path.resolve(REPO_ROOT, "apps/mobile/package.json");
 
 const BASELINE_MOBILE_DEPS = new Set([
+  "@casl/ability",
   "@expo-google-fonts/nunito",
   "@expo-google-fonts/zcool-kuaile",
   "@expo/vector-icons",
@@ -49,6 +50,7 @@ const BASELINE_MOBILE_DEPS = new Set([
   "expo-clipboard",
   "expo-constants",
   "expo-font",
+  "expo-glass-effect",
   "expo-haptics",
   "expo-linear-gradient",
   "expo-linking",

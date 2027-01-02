@@ -302,7 +302,8 @@ describe("b34 portal-chrome idle lifecycle (freeze + viewer/command-gated shutdo
 
 describe("b34 hostd RPC isolation: SWR, single-flight dedup, bounded probe gate & adaptive backoff", () => {
   test("HotRead.getSwr serves expired stale value immediately while coalescing one background refresh", async () => {
-    const cache = new HotRead<string>(SHORT_TTL_MS);
+    let clockMs = CACHE_TTL_MS;
+    const cache = new HotRead<string>(SHORT_TTL_MS, { now: () => clockMs });
     let loads = 0;
 
     // Initial cold load coalesces concurrent callers.
@@ -321,8 +322,9 @@ describe("b34 hostd RPC isolation: SWR, single-flight dedup, bounded probe gate 
     assert.equal(b, "v1");
     assert.equal(loads, 1);
 
-    // Expire TTL, then issue two concurrent SWR calls with a controlled deferred probe -> both return stale v1 immediately.
-    await pauseFor(WAIT_PAST_TTL_MS);
+    // Expire TTL deterministically via injected clock (eliminates Windows 15.6ms timer jitter),
+    // then issue two concurrent SWR calls with a controlled deferred probe -> both return stale v1 immediately.
+    clockMs += WAIT_PAST_TTL_MS;
     let releaseBg!: () => void;
     const bgGate = new Promise<void>((resolve) => {
       releaseBg = resolve;
@@ -343,9 +345,12 @@ describe("b34 hostd RPC isolation: SWR, single-flight dedup, bounded probe gate 
     assert.ok(elapsedMs < SWR_FAST_CEILING_MS, `expected immediate SWR return (<${SWR_FAST_CEILING_MS}ms), got ${elapsedMs}ms`);
     assert.equal(loads, 2, "background SWR refresh must coalesce to 1 single-flight load");
 
-    // Release background load and yield microtasks -> next read gets fresh v2 within TTL without extra reload.
+    // Release background load and yield microtasks -> next read within TTL gets fresh v2 without extra reload.
     releaseBg();
-    await pauseFor(GATE_YIELD_MS);
+    await bgGate;
+    await Promise.resolve();
+    await Promise.resolve();
+    clockMs += GATE_YIELD_MS;
     const fresh = await cache.getSwr("k1", slowLoader, { staleMaxAgeMs: SWR_STALE_WINDOW_MS });
     assert.equal(fresh, "v2");
     assert.equal(loads, 2);

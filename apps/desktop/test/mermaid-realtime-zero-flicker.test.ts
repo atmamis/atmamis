@@ -411,6 +411,9 @@ import "/src/styles/tokens.css";
 import "/src/styles/app.css";
 import "/src/styles/mermaid.css";
 import { RichMarkdown } from "/src/lib/markdown.tsx";
+import { MermaidDiagramBlock } from "/src/components/MermaidDiagramBlock.tsx";
+import { registerMermaidDiagramRenderer } from "/src/lib/mermaidRendererRegistry.ts";
+registerMermaidDiagramRenderer(MermaidDiagramBlock);
 import {
   clearMermaidSvgCacheForTest,
   getMermaidSvgCacheStats,

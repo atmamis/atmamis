@@ -82,21 +82,18 @@ window.busyControls=async()=>{
   await settle();
   return controls;
 };
-window.reading=async v3=>{
-  show(h(v3?PhoneSettingsWeb:MobileSettingsTab,props),1.2,Boolean(v3));
+window.reading=async()=>{
+  show(h(PhoneSettingsWeb,props),1.2,true);
   await settle();
-  const theme=[...document.querySelectorAll(".ts-active-select .pk-select-value")].map(node=>({
-    width:node.clientWidth,overflow:node.scrollWidth>node.clientWidth+1,
-  }));
-  const open=v3?$('[data-testid="phone-setting-chat"]'):[...document.querySelectorAll(".mp-setting-row")].find(b=>b.innerText.includes("显示与排版"));
+  const open=$('[data-testid="phone-setting-appearance"]');
   const summary=open.innerText;
   open.click();await settle();
-  const area=()=>v3?$('[data-testid="phone-panel-chat"]'):$(".mp-scale-grid").parentElement;
-  const choices=()=>[...area().querySelectorAll(v3?'[aria-label="文字大小"] button':'.mp-scale-tile')];
+  const area=()=>$('[data-testid="phone-panel-appearance"]');
+  const choices=()=>[...area().querySelectorAll('[aria-label="文字大小"] button')];
   const current=()=>({label:area().innerText,pressed:choices().filter(b=>b.ariaPressed==="true").map(b=>b.innerText),scale:settingsStore.get().textScale});
   const custom=current();choices()[3].click();await settle();
   const large=current();choices()[1].click();await settle();
-  return {summary,theme,custom,large,reset:current()};
+  return {summary,custom,large,reset:current()};
 };
 `;
 
@@ -118,20 +115,14 @@ test("compact assistant keeps the reply, form and draft reachable across short a
       assert.ok(regular.height > short.height, JSON.stringify({ regular, short }));
       assert.equal(restored.height, regular.height);
     }
-    for (const v3 of [false, true]) {
-      const state = await page.evalJson(`reading(${v3})`);
-      assert.match(state.summary, /120%/);
-      assert.match(state.custom.label, /120%/);
-      assert.deepEqual(state.custom.pressed, []);
-      assert.equal(state.custom.scale, 1.2);
-      assert.equal(state.large.scale, 1.3);
-      assert.match(state.large.pressed.join(""), /特大/);
-      assert.equal(state.reset.scale, 1);
-      assert.match(state.reset.pressed.join(""), /标准/);
-      if (!v3) {
-        assert.ok(state.theme.length >= 2);
-        for (const s of state.theme) assert.ok(s.width > 96 && !s.overflow, JSON.stringify(s));
-      }
-    }
+    const state = await page.evalJson("reading()");
+    assert.match(state.summary, /120%/);
+    assert.match(state.custom.label, /120%/);
+    assert.deepEqual(state.custom.pressed, []);
+    assert.equal(state.custom.scale, 1.2);
+    assert.equal(state.large.scale, 1.3);
+    assert.match(state.large.pressed.join(""), /特大/);
+    assert.equal(state.reset.scale, 1);
+    assert.match(state.reset.pressed.join(""), /标准/);
   });
 });

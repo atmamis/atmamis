@@ -642,13 +642,13 @@ test("JoinScreen blocks real-server join QRs while in demo mode instead of fakin
   assert.ok(realJoinText.includes("让它加入吗？"));
   assert.ok(realJoinText.includes("允许加入"));
 
-  // 3. DevicesScreen shows honest demo banner & helper text in demo mode, real instructions in real mode
+  // 3. DevicesScreen shows honest demo banner & helper text in demo mode, real pairing controls in real mode
   resetAll();
   storeMod.useSettings.setState({ server: "mock://demo" });
   const demoDevicesTree = renderWithCursor(DevicesScreen);
   const demoDevicesText = collectText(demoDevicesTree);
   assert.ok(demoDevicesText.includes("演示模式（本地模拟，不会连接真实设备）"));
-  assert.ok(demoDevicesText.includes("邀请设备"));
+  assert.ok(demoDevicesText.includes("邀请"));
   assert.ok(demoDevicesText.includes("扫一扫"));
   assert.equal(demoDevicesText.includes("atma up"), false, "demo devices screen must not instruct atma up");
 
@@ -657,6 +657,7 @@ test("JoinScreen blocks real-server join QRs while in demo mode instead of fakin
   const realDevicesTree = renderWithCursor(DevicesScreen);
   const realDevicesText = collectText(realDevicesTree);
   assert.equal(realDevicesText.includes("演示模式"), false);
-  assert.ok(realDevicesText.includes("邀请设备"));
-  assert.ok(realDevicesText.includes("atma up"));
+  assert.ok(realDevicesText.includes("邀请"));
+  assert.ok(realDevicesText.includes("扫一扫"));
+  assert.ok(realDevicesText.includes("把电脑和手机加进来"));
 });

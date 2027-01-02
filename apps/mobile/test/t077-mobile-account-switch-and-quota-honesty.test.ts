@@ -264,7 +264,16 @@ describe("T-16 Compiled <MobileQuotasModal /> — Honest Switch Timeout, Generat
     assert.ok(initialText.includes("剩 80%"), "initial Codex A 80% should display");
     assert.ok(initialText.includes("剩 90%"), "initial Claude 90% should display");
 
-    const switchBtn = findNodes(initialTree, (n) => n.props.accessibilityLabel === "切换到 账号B")[0];
+    // Healthy cards progressively disclose 本机账号池; expand before clicking 切换到 账号B
+    const poolToggle = findNodes(
+      initialTree,
+      (n) => n.tag === "Pressable" && collectText([n]).includes("本机账号池"),
+    )[0];
+    assert.ok(poolToggle, "healthy provider card must expose 本机账号池 toggle");
+    (poolToggle.props.onPress as () => void)();
+    const expandedTree = host.render(HarnessShell as unknown as (p: Record<string, unknown>) => unknown, { visible: true });
+
+    const switchBtn = findNodes(expandedTree, (n) => n.props.accessibilityLabel === "切换到 账号B")[0];
     assert.ok(switchBtn && !switchBtn.props.disabled, "switch button to 账号B must be enabled");
     (switchBtn.props.onPress as () => void)();
     await flushMicrotasks();
@@ -311,15 +320,21 @@ describe("T-16 Compiled <MobileQuotasModal /> — Honest Switch Timeout, Generat
     host.render(HarnessShell as unknown as (p: Record<string, unknown>) => unknown, { visible: true });
     host.flushEffects();
     await flushMicrotasks();
-    // Second render shows A (80%) and switch button
+    // Second render shows A (80%); expand collapsed 本机账号池 on healthy card to reveal switch button
     const tree1 = host.render(HarnessShell as unknown as (p: Record<string, unknown>) => unknown, { visible: true });
     assert.ok(collectText(tree1).includes("剩 80%"));
+    const poolToggle = findNodes(
+      tree1,
+      (n) => n.tag === "Pressable" && collectText([n]).includes("本机账号池"),
+    )[0]!;
+    (poolToggle.props.onPress as () => void)();
+    const tree1Expanded = host.render(HarnessShell as unknown as (p: Record<string, unknown>) => unknown, { visible: true });
 
     // Start a slow refresh + list while A is still active, then immediately switch A -> B
     refreshPending = true;
-    const refreshBtn = findNodes(tree1, (n) => n.tag === "PocketButton")[0]!;
+    const refreshBtn = findNodes(tree1Expanded, (n) => n.tag === "PocketButton")[0]!;
     (refreshBtn.props.onPress as () => void)();
-    const switchBtn = findNodes(tree1, (n) => n.props.accessibilityLabel === "切换到 账号B")[0]!;
+    const switchBtn = findNodes(tree1Expanded, (n) => n.props.accessibilityLabel === "切换到 账号B")[0]!;
     (switchBtn.props.onPress as () => void)();
     await flushMicrotasks();
 

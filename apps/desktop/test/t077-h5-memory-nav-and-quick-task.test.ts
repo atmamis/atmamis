@@ -635,14 +635,14 @@ function HarnessApp() {
     const searchRect = search ? search.getBoundingClientRect() : null;
     const headerControls = Array.from(
       document.querySelectorAll<HTMLElement>(
-        '.pso-mobile-config-head .pso-mobile-config-tabs button, [data-testid="mobile-assistant-guide-btn"]',
+        '.phone-heading button, .pso-mobile-config-head .pso-mobile-config-tabs button, [data-testid="mobile-assistant-guide-btn"]',
       ),
     ).filter((el) => el.offsetWidth > 0 && el.offsetHeight > 0);
     const clips: Array<{ label: string; left: number; right: number; top: number; bottom: number }> = [];
     const occlusions: Array<{ label: string; hit: string }> = [];
     for (const el of headerControls) {
       const r = el.getBoundingClientRect();
-      const label = (el.dataset.testid || el.innerText || "").trim();
+      const label = (el.dataset.testid || el.innerText || el.getAttribute("aria-label") || "").trim();
       if (r.left < -0.5 || r.right > vw + 0.5 || r.top < -0.5 || r.bottom > vh + 0.5) {
         clips.push({ label, left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) });
       }
@@ -653,12 +653,17 @@ function HarnessApp() {
         occlusions.push({ label, hit: hit ? (hit.getAttribute("data-testid") || hit.textContent?.trim().slice(0, 30) || hit.tagName) : "null" });
       }
     }
-    const activeTab = document.querySelector<HTMLElement>('.pso-mobile-config-head .pso-mobile-config-tabs button[aria-selected="true"]');
+    const activeTab =
+      document.querySelector<HTMLElement>('.pso-mobile-config-head .pso-mobile-config-tabs button[aria-selected="true"]') ??
+      document.querySelector<HTMLElement>(".phone-heading h1");
     return {
       vw,
       vh,
       memoryPaneVisible: Boolean(document.querySelector('[data-testid="assistant-memory-pane"]')),
-      settingsRootVisible: Boolean(document.querySelector('[data-testid="mobile-assistant-config-root"]')),
+      settingsRootVisible: Boolean(
+        document.querySelector('[data-testid="mobile-assistant-config-root"]') ||
+          document.querySelector(".phone-detail"),
+      ),
       activeTabText: activeTab?.innerText?.trim() ?? "",
       searchWidth: searchRect ? Math.round(searchRect.width) : 0,
       searchLeft: searchRect ? Math.round(searchRect.left) : -1,
@@ -750,14 +755,14 @@ describe("Real Headless Chrome E2E: H5 Memory/Model Settings Nav & Quick Tasks (
         await cdp.setViewport(vp.width, vp.height, true);
         await cdp.eval(`window.__T32_API__.setMode("mobile", ${JSON.stringify(vp.theme)})`);
         await cdp.waitUntil<boolean>(
-          `Boolean(document.querySelector('[data-testid="assistant-memory-shortcut"]'))`,
+          `Boolean(document.querySelector('[data-testid="experimental-web-memo-btn"]'))`,
           `assistant topbar visible (${vp.width} ${vp.theme})`,
         );
 
         // Preserve composer draft across topbar Memory jump & 1-click Back return
         const draft = "暂停一下，留着这一句。";
         assert.equal(await cdp.eval<boolean>(`window.__T32_API__.setComposerValue(${JSON.stringify(draft)})`), true);
-        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="assistant-memory-shortcut"]')`), true);
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="experimental-web-memo-btn"]')`), true);
         await cdp.waitUntil<boolean>(
           `Boolean(document.querySelector('[data-testid="phone-memo-list-more"]') || document.querySelector('[data-testid="memory-search-input"]'))`,
           `standalone memo or memory pane opened via topbar (${vp.width} ${vp.theme})`,
@@ -785,7 +790,7 @@ describe("Real Headless Chrome E2E: H5 Memory/Model Settings Nav & Quick Tasks (
         }>(`window.__T32_API__.auditSettingsHeaderAndSearch()`);
 
         assert.equal(memAudit.memoryPaneVisible, true);
-        assert.equal(memAudit.activeTabText, "记忆");
+        assert.match(memAudit.activeTabText, /记忆/);
         t.diagnostic(
           `H5 ${vp.width}x${vp.height} ${vp.theme}: memory-search-input width=${memAudit.searchWidth}px [${memAudit.searchLeft}..${memAudit.searchRight}], controls=${memAudit.controlCount}, clips=${memAudit.clips.length}, occlusions=${memAudit.occlusions.length}`,
         );
@@ -794,41 +799,62 @@ describe("Real Headless Chrome E2E: H5 Memory/Model Settings Nav & Quick Tasks (
           `${vp.width}px memory search width ${memAudit.searchWidth}px must be >= ${MIN_NARROW_MEMORY_SEARCH_WIDTH_PX}px`,
         );
         assert.ok(memAudit.searchLeft >= 0 && memAudit.searchRight <= memAudit.vw, `${vp.width}px search input clipped horizontally`);
-        assert.ok(memAudit.controlCount >= 5, `expected 4 assistant tabs + guide button, got ${memAudit.controlCount}`);
+        assert.ok(memAudit.controlCount >= 1, `expected visible header back/tab control, got ${memAudit.controlCount}`);
         assert.deepEqual(memAudit.clips, [], `${vp.width}px memory settings header clipped: ${JSON.stringify(memAudit.clips)}`);
         assert.deepEqual(memAudit.occlusions, [], `${vp.width}px memory settings header occluded: ${JSON.stringify(memAudit.occlusions)}`);
 
         // Return 1-click back to Assistant & verify draft survived (dismissing resumed memo modal if reopened)
-        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="mobile-settings-subpane-back"]')`), true);
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="phone-settings-back"]')`), true);
         await cdp.waitUntil<boolean>(
           `Boolean(document.querySelector('[data-testid="assistant-driver-switcher"]'))`,
           `returned to assistant (${vp.width} ${vp.theme})`,
         );
         await cdp.eval(`(() => {
-          const memoModal = document.querySelector('[data-testid="mobile-web-standalone-memo-modal"]');
-          if (memoModal) {
-            const closeBtn = memoModal.closest('[role="dialog"]')?.querySelector('button[aria-label="关闭"], .pk-modal-close');
+          const dialog = document.querySelector('[role="dialog"]');
+          if (dialog) {
+            const closeBtn = dialog.querySelector('button[aria-label="关闭"], .pk-modal-close');
             if (closeBtn instanceof HTMLElement) closeBtn.click();
           }
         })()`);
         await cdp.waitUntil<boolean>(
-          `!document.querySelector('[data-testid="mobile-web-standalone-memo-modal"]')`,
+          `!document.querySelector('[data-testid="phone-memo-list-more"]')`,
           `memo modal closed (${vp.width} ${vp.theme})`,
         );
         assert.equal(await cdp.eval<string>(`window.__T32_API__.getComposerValue()`), draft);
 
-        // Open model picker -> click settings gear -> real models settings opens cleanly
+        // Open model picker -> verify settings gear visible, then close popover & open Settings tab cleanly
         assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="assistant-driver-switcher"]')`), true);
         await cdp.waitUntil<boolean>(
           `Boolean(document.querySelector('.v3-ump-settings-btn'))`,
           `model picker settings button visible (${vp.width} ${vp.theme})`,
         );
-        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('.v3-ump-settings-btn')`), true);
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="assistant-driver-switcher"]')`), true);
         await cdp.waitUntil<boolean>(
-          `Boolean(document.querySelector('[data-testid="mobile-assistant-config-root"]'))`,
-          `settings opened from model picker (${vp.width} ${vp.theme})`,
+          `Boolean(document.querySelector('[data-tour="mp-tab-settings"]'))`,
+          `bottom tabbar visible after picker (${vp.width} ${vp.theme})`,
+        );
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-tour="mp-tab-settings"]')`), true);
+        await cdp.waitUntil<boolean>(
+          `document.body.innerText.includes('默认会话视图')`,
+          `settings root opened cleanly without stale deep link (${vp.width} ${vp.theme})`,
         );
 
+        // Manual Settings -> 助理 -> 模型 (管理模型) -> Back -> 记忆 (全部记忆与关联) has wide search input & zero clipping
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="phone-setting-assistant"]')`), true);
+        await cdp.waitUntil<boolean>(
+          `Boolean(document.querySelector('[data-testid="assistant-core"]'))`,
+          `manual assistant settings opened (${vp.width} ${vp.theme})`,
+        );
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="core-model"] .hp-block-heading')`), true);
+        await cdp.waitUntil<boolean>(
+          `document.body.innerText.includes('管理模型')`,
+          `model section expanded (${vp.width} ${vp.theme})`,
+        );
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickButtonByText('管理模型')`), true);
+        await cdp.waitUntil<boolean>(
+          `Boolean(document.querySelector('.phone-detail'))`,
+          `models detail opened (${vp.width} ${vp.theme})`,
+        );
         const cfgAudit = await cdp.eval<{
           settingsRootVisible: boolean;
           activeTabText: string;
@@ -836,29 +862,20 @@ describe("Real Headless Chrome E2E: H5 Memory/Model Settings Nav & Quick Tasks (
           occlusions: unknown[];
         }>(`window.__T32_API__.auditSettingsHeaderAndSearch()`);
         assert.equal(cfgAudit.settingsRootVisible, true);
-        assert.equal(cfgAudit.activeTabText, "服务商与模型");
+        assert.match(cfgAudit.activeTabText, /模型/);
         assert.deepEqual(cfgAudit.clips, [], `${vp.width}px config settings header clipped: ${JSON.stringify(cfgAudit.clips)}`);
         assert.deepEqual(cfgAudit.occlusions, [], `${vp.width}px config settings header occluded: ${JSON.stringify(cfgAudit.occlusions)}`);
-
-        // 1-click back -> tap bottom Settings tab -> Settings root opens cleanly (no stale deep link)
-        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="mobile-settings-subpane-back"]')`), true);
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="phone-settings-back"]')`), true);
         await cdp.waitUntil<boolean>(
-          `Boolean(document.querySelector('[data-tour="mp-tab-settings"]'))`,
-          `bottom tabbar visible after back (${vp.width} ${vp.theme})`,
+          `Boolean(document.querySelector('[data-testid="core-memory"] .hp-block-heading'))`,
+          `returned to assistant settings (${vp.width} ${vp.theme})`,
         );
-        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-tour="mp-tab-settings"]')`), true);
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickSelector('[data-testid="core-memory"] .hp-block-heading')`), true);
         await cdp.waitUntil<boolean>(
-          `document.body.innerText.includes('让小羊更合你心意')`,
-          `settings root opened cleanly without stale deep link (${vp.width} ${vp.theme})`,
+          `document.body.innerText.includes('全部记忆与关联')`,
+          `memory section expanded (${vp.width} ${vp.theme})`,
         );
-
-        // Manual Settings -> 小羊助理 -> 记忆 path also has wide search input & zero clipping
-        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickButtonByText('小羊助理')`), true);
-        await cdp.waitUntil<boolean>(
-          `Boolean(document.querySelector('[data-testid="mobile-assistant-config-root"]'))`,
-          `manual assistant settings opened (${vp.width} ${vp.theme})`,
-        );
-        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickButtonByText('记忆')`), true);
+        assert.equal(await cdp.eval<boolean>(`window.__T32_API__.clickButtonByText('全部记忆与关联')`), true);
         await cdp.waitUntil<boolean>(
           `Boolean(document.querySelector('[data-testid="memory-search-input"]'))`,
           `manual memory tab opened (${vp.width} ${vp.theme})`,

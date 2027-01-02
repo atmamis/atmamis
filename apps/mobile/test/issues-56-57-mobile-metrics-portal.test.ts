@@ -433,7 +433,8 @@ describe("Issues #56 & #57: Mobile UI & contract guardrails", () => {
     assert.match(devicesSrc, /远程桌面/);
     assert.match(devicesSrc, /实时硬件/);
     assert.match(devicesSrc, /autoOpenScreen/);
-    assert.match(devicesSrc, /运行 hrp up/);
+    assert.match(devicesSrc, /router\.push\("\/pair-new"\)/);
+    assert.match(devicesSrc, /router\.push\("\/scan"\)/);
     assert.match(devicesSrc, /computeV3TabBarMetrics\(insets\.bottom\)\.scrollBottomPadding \+ space\.lg/);
 
     // HostMetricsSheet & devices.tsx generation-fenced polling & legacy fallback

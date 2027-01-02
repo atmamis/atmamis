@@ -579,24 +579,18 @@ describe("0330-4: Mobile Memory Explorer screen, Settings & Assistant header wir
     assert.match(src, /<PocketCheck\b/);
   });
 
-  test("settings.tsx places 记忆网 right under 提示词, index.tsx adds header memory shortcut while keeping pure centered avatar, and relay.ts handles assistant_memories", () => {
+  test("settings.tsx delegates to ExperimentalSettingsScreen, assistant hub wires memory shortcut, memories screen watches memories, and relay.ts handles assistant_memories", () => {
     const settingsSrc = stripComments(readMobileText("src/app/(tabs)/settings.tsx"));
-    const promptsIdx = settingsSrc.indexOf('title="提示词"');
-    const memoriesIdx = settingsSrc.indexOf('title="记忆网"');
-    const marketIdx = settingsSrc.indexOf('title="扩展市场"');
-    assert.ok(promptsIdx > 0 && memoriesIdx > promptsIdx && marketIdx > memoriesIdx, "记忆网 row must sit directly under 提示词 in Settings");
-    assert.match(settingsSrc, /useConfigWatch\("memories"\)/);
-    assert.match(settingsSrc, /\/assistant-config\/memories/);
+    const expSettingsSrc = stripComments(readMobileText("src/components/experimental/ExperimentalSettingsScreen.tsx"));
+    const memoriesSrc = stripComments(readMobileText("src/app/assistant-config/memories.tsx"));
+    assert.match(settingsSrc, /ExperimentalSettingsScreen/);
+    assert.match(expSettingsSrc, /\/assistant-config\/plugins/);
+    assert.match(memoriesSrc, /useConfigWatch\("memories"\)/);
 
-    const indexSrc = stripComments(readMobileText("src/app/(tabs)/index.tsx"));
+    const hubSrc = stripComments(readMobileText("src/components/experimental/ExperimentalAssistantHub.tsx"));
     const defaultHeaderSrc = stripComments(readMobileText("src/components/MobileDefaultHomeHeader.tsx"));
-    assert.match(indexSrc + "\n" + defaultHeaderSrc, /accessibilityLabel="备忘录"/);
-    assert.match(indexSrc, /\/assistant-config\/memories/);
-    // Pure centered avatar contract must remain intact
-    const headerStart = indexSrc.indexOf("const AssistantHeaderCompanion = memo(");
-    const headerEnd = indexSrc.indexOf("const AssistantChatBody = memo(");
-    const headerBody = indexSrc.slice(headerStart, headerEnd);
-    assert.equal(headerBody.includes("<Text"), false, "AssistantHeaderCompanion must stay pure avatar-only");
+    assert.match(hubSrc + "\n" + defaultHeaderSrc, /accessibilityLabel="备忘录"/);
+    assert.match(hubSrc, /\/assistant-config\/memories/);
 
     const relaySrc = stripComments(readMobileText("src/lib/relay.ts"));
     assert.match(relaySrc, /case "assistant_memories":/);

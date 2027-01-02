@@ -1130,7 +1130,7 @@ describe("Xiaoyang Assistant Card Header Overlap & Page-Switch Bugs (failing-fir
     assert.match(shellWorkSrc, /panel === "assistant"[\s\S]*<AssistantView\b/, "ShellWork mounts AssistantView conditionally on panel === 'assistant'");
     assert.match(assistantSrc, /el\.scrollTop\s*=\s*items\.length\s*\|\|\s*busy\s*\?\s*el\.scrollHeight\s*:\s*0/, "AssistantView jumps scrollTop to scrollHeight on mount");
     assert.match(appSrc, /tab === "assistant"\s*\?\s*<AssistantView\b/, "App.tsx remounts AssistantView on tab switch");
-    assert.match(mobileShellSrc, /tab === "assistant"\s*\?\s*<AssistantView\b/, "MobileAppShell remounts AssistantView on tab switch");
+    assert.match(mobileShellSrc, /tab === "assistant"\s*\?[\s\S]{0,120}<ExperimentalAssistantHubWeb\b/, "MobileAppShell remounts ExperimentalAssistantHubWeb on tab switch");
 
     // Step 1: User starts on another page/Space (`space-docs`, panel = "files")
     assert.equal(shellStore.get().selectedSpace, "host-a\u0000space-docs");

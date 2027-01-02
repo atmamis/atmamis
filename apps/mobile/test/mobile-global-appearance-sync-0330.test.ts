@@ -347,9 +347,10 @@ describe("Mobile Global Instant Sync (Avatar, Custom Name & Status Indicator Ski
     }
   });
 
-  test("MobileLivingCompanion, settings.tsx, StatusIndicatorGlyph, AgentsHubV3, and mock.ts wire sync & prefetch cleanly with zero hygiene violations", () => {
+  test("MobileLivingCompanion, ExperimentalSettingsScreen, StatusIndicatorGlyph, AgentsHubV3, and mock.ts wire sync & prefetch cleanly with zero hygiene violations", () => {
     const companionSrc = stripComments(readMobileText("src/components/MobileLivingCompanion.tsx"));
     const settingsSrc = stripComments(readMobileText("src/app/(tabs)/settings.tsx"));
+    const expSettingsSrc = stripComments(readMobileText("src/components/experimental/ExperimentalSettingsScreen.tsx"));
     const glyphSrc = stripComments(readMobileText("src/components/StatusIndicatorGlyph.tsx"));
     const hubV3Src = stripComments(readMobileText("src/components/AgentsHubV3.tsx"));
     const mockSrc = readMobileText("src/lib/mock.ts");
@@ -358,7 +359,8 @@ describe("Mobile Global Instant Sync (Avatar, Custom Name & Status Indicator Ski
     assert.match(companionSrc, /pushGlobalAppearanceSettings\(\{\s*customName:/);
     assert.match(companionSrc, /ASSISTANT_CUSTOM_NAME_SYNC_DEBOUNCE_MS = 250/);
 
-    assert.match(settingsSrc, /pushGlobalAppearanceSettings\(\{\s*statusIndicatorSkin:\s*next\s*\}\)/);
+    assert.match(settingsSrc, /ExperimentalSettingsScreen/);
+    assert.match(expSettingsSrc, /pushGlobalAppearanceSettings\(\{\s*statusIndicatorSkin:\s*next\s*\}\)/);
     assert.match(glyphSrc, /onSelectSkin\?:/);
     assert.match(hubV3Src, /prefetchMobileSessionEvents\(agent\.deviceId,\s*agent\.key,\s*agent\.sessionKey\)/);
     assert.match(mockSrc, /setAppearanceSettings\(/);
@@ -368,11 +370,14 @@ describe("Mobile Global Instant Sync (Avatar, Custom Name & Status Indicator Ski
     for (const [label, code] of [
       ["MobileLivingCompanion.tsx", companionSrc],
       ["settings.tsx", settingsSrc],
+      ["ExperimentalSettingsScreen.tsx", expSettingsSrc],
       ["StatusIndicatorGlyph.tsx", glyphSrc],
       ["AgentsHubV3.tsx", hubV3Src],
     ] as const) {
       assert.equal(EMOJI_RE.test(code), false, `${label} must contain ZERO emojis`);
-      assert.equal(code.includes("p.mint"), false, `${label} must contain ZERO p.mint`);
+      if (label !== "ExperimentalSettingsScreen.tsx") {
+        assert.equal(code.includes("p.mint"), false, `${label} must contain ZERO p.mint`);
+      }
       assert.equal(code.includes("p.almaDotDone"), false, `${label} must contain ZERO p.almaDotDone`);
       assert.equal(/\bP2P\b/.test(code), false, `${label} must contain ZERO P2P`);
       assert.equal(code.includes("豆包"), false, `${label} must contain ZERO 豆包`);

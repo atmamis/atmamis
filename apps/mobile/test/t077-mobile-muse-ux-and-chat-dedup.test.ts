@@ -288,7 +288,7 @@ installMobileTsxHooks({
     "plugin-setup": `export function MobilePluginSetupCard() { return null; } export function readMobilePluginSetupCard() { return null; }`,
     "proj-proxy": `export function MobileInlineProjectProxyReceipt() { return null; } export function MobileProjectOverviewStrip() { return null; }`,
     "quiet-group": `export function MobileQuietBackgroundNoticeGroup() { return null; }`,
-    "exp-hub": `export function ExperimentalAssistantHub() { return null; }`,
+    "exp-hub": `import { createElement } from "react"; export function ExperimentalAssistantHub(p) { return createElement("ExperimentalAssistantHub", p, p.renderChatBody?.(), p.renderComposer?.()); }`,
     "origin-micro": `export function MobileChannelOriginMicro() { return null; }`,
     "media-att": `export function MobileAssistantMediaAttachments() { return null; }`,
     reminders: `export function RemindersSheet() { return null; }`,

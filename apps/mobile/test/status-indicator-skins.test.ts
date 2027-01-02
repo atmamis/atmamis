@@ -177,6 +177,7 @@ describe("Mobile Status Indicator Skins (equalizer default + 6 skins + nameless 
   test("StatusIndicatorSkinPickerSheet and Settings 外观 row show ONLY live visual glyphs with ZERO visible scheme names", () => {
     const glyphSrc = stripComments(readMobileText("src/components/StatusIndicatorGlyph.tsx"));
     const settingsSrc = stripComments(readMobileText("src/app/(tabs)/settings.tsx"));
+    const expSettingsSrc = stripComments(readMobileText("src/components/experimental/ExperimentalSettingsScreen.tsx"));
 
     // Picker sheet structure
     const pickerBody = glyphSrc.slice(glyphSrc.indexOf("export const StatusIndicatorSkinPickerSheet"));
@@ -187,21 +188,18 @@ describe("Mobile Status Indicator Skins (equalizer default + 6 skins + nameless 
     assert.match(pickerBody, /accessibilityLabel=\{`状态样式 \$\{idx \+ 1\}`\}/);
     assert.equal(pickerBody.includes("<Text"), false, "3×2 skin picker grid must display visual glyphs ONLY with ZERO visible text labels");
 
-    // Settings row placed right below ColorThemePickerRow inside 外观 section
-    const lookIdx = settingsSrc.indexOf('title="外观"');
-    const colorIdx = settingsSrc.indexOf("<ColorThemePickerRow />");
-    const skinIdx = settingsSrc.indexOf("<StatusIndicatorSkinPickerRow />");
-    const displayIdx = settingsSrc.indexOf("<DisplaySettingsEntryRow />");
-    assert.ok(lookIdx > 0 && colorIdx > lookIdx && skinIdx > colorIdx && displayIdx > skinIdx);
-    const rowBody = settingsSrc.slice(
-      settingsSrc.indexOf("function StatusIndicatorSkinPickerRow()"),
-      settingsSrc.indexOf("function DisplaySettingsEntryRow()"),
-    );
+    // Settings row placed right below theme/icon rows inside 外观与排版 sheet
+    assert.match(settingsSrc, /ExperimentalSettingsScreen/);
+    const colorIdx = expSettingsSrc.indexOf("配色主题");
+    const iconThemeIdx = expSettingsSrc.indexOf("智能体图标主题");
+    const skinIdx = expSettingsSrc.indexOf('title="状态样式"');
+    assert.ok(colorIdx > 0 && iconThemeIdx > colorIdx && skinIdx > iconThemeIdx);
+    const rowBody = expSettingsSrc.slice(skinIdx, expSettingsSrc.indexOf("/>", skinIdx) + 2);
     assert.match(rowBody, /title="状态样式"/);
-    assert.match(rowBody, /<StatusIndicatorSkinPreviewStrip\b/);
-    assert.equal(/sub=/.test(rowBody), false, "状态样式 row must NOT show scheme name text in sub=");
+    assert.match(rowBody, /StatusIndicatorSkinPreviewStrip\b/);
+    assert.equal(/\bsub=/.test(rowBody), false, "状态样式 row must NOT show scheme name text in sub=");
 
-    // Forbidden scheme names must NEVER appear in StatusIndicatorGlyph.tsx or settings.tsx
+    // Forbidden scheme names must NEVER appear in StatusIndicatorGlyph.tsx, settings.tsx, or ExperimentalSettingsScreen.tsx
     const FORBIDDEN_SCHEME_NAMES = [
       "OpenCode",
       "T3 Code",
@@ -222,6 +220,7 @@ describe("Mobile Status Indicator Skins (equalizer default + 6 skins + nameless 
     for (const [label, code] of [
       ["StatusIndicatorGlyph.tsx", glyphSrc],
       ["settings.tsx", settingsSrc],
+      ["ExperimentalSettingsScreen.tsx", expSettingsSrc],
     ] as const) {
       for (const name of FORBIDDEN_SCHEME_NAMES) {
         assert.equal(code.includes(name), false, `${label} must NOT contain scheme name "${name}"`);

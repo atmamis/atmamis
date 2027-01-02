@@ -68,7 +68,9 @@ describe("v0.3.34 seamless dormant session UX & zero top-bar manual recovery but
     assert.match(agentsView, /setTab\("chat"\);\s*onModeChange\?\.\("chat"\);/);
 
     const agentInfo = readDesktop("shell/agentInfo.ts");
-    assert.match(agentInfo, /\(!agent\.dormant && agent\.exitedToShell\)/);
+    const chatEligibility = readDesktop("lib/chatEligibility.ts");
+    assert.match(agentInfo, /canUseChatUi[\s\S]*from "\.\.\/lib\/chatEligibility"/);
+    assert.match(chatEligibility, /\(!agent\.dormant && agent\.exitedToShell\)/);
   });
 
   it("hosts on-demand centered modals without right drawer clutter and preserves return-to-assistant breadcrumb from tasks", () => {

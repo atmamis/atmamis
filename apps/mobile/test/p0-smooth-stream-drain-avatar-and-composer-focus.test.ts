@@ -418,15 +418,11 @@ describe("Track 12 P1: Mobile animated avatar parity on iOS", () => {
     assert.match(mascot, /<PocketAnimatedSticker[\s\S]*source=\{MASCOT_ANIM\.working\}/);
   });
 
-  test("AssistantHeaderCompanion keeps draft-reactive mood without freezing header motion via static draft isTyping", () => {
+  test("AssistantScreen renders MobileLivingCompanion without freezing header motion via static draft isTyping", () => {
     const indexSrc = readMobileFile("src/app/(tabs)/index.tsx");
-    const start = indexSrc.indexOf("const AssistantHeaderCompanion = memo(");
-    const end = indexSrc.indexOf("const AssistantChatBody = memo(");
-    assert.ok(start > 0 && end > start);
-    const headerBody = indexSrc.slice(start, end);
-
-    assert.match(headerBody, /userTyping:\s*true,\s*\n\s*draftText:\s*draft/);
-    assert.match(headerBody, /<MobileLivingCompanion[\s\S]*isTyping=\{false\}[\s\S]*pauseWhenIdle=\{false\}[\s\S]*size=\{46\}/);
+    assert.equal(indexSrc.includes("isTyping={true}"), false, "AssistantScreen must not freeze companion motion with static isTyping={true}");
+    assert.match(indexSrc, /<MobileLivingCompanion\b[^>]*mood=\{currentMood\}/);
+    assert.match(indexSrc, /<MobileLivingCompanion\b[^>]*pauseWhenIdle=\{false\}/);
   });
 });
 
@@ -449,7 +445,7 @@ describe("Track 12 P1: Mobile composer focus and keyboard stability", () => {
 
   test("Terminal composer sets submitBehavior='submit' and V3 composer uses a stable right-hand action View + v3InputRef + blurOnSubmit={false}", () => {
     const detailSrc = readMobileFile("src/components/detail.tsx");
-    assert.match(detailSrc, /submitBehavior=\{mode === "terminal" \? "submit" : undefined\}/);
+    assert.match(detailSrc, /submitBehavior="submit"/);
 
     const v3Start = detailSrc.indexOf("ref={v3InputRef}");
     assert.ok(v3Start > 0, "V3 composer RNTextInput must wire ref={v3InputRef}");

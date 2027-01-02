@@ -288,42 +288,36 @@ describe("P0 Track 6 Mobile: Real <AssistantScreen /> header symmetry, zero '开
       const clearDialogs = findNodes(tree, (n) => n.tag === "PocketDialog");
       assert.equal(clearDialogs.length, 0, `dark=${dark}: rendered AssistantScreen must not mount any clear-chat PocketDialog`);
 
-      // 2. Real 3-slot header row balances left Phone pill slot & right action cluster with equal flex: 1
-      const headerRow = findHeaderRow(tree);
-      assert.ok(headerRow, `dark=${dark}: expected rendered 3-slot header row with minHeight: 56`);
-      const slots = headerRow.children.filter((c): c is RenderedNode => typeof c !== "string");
-      assert.equal(slots.length, 3, `dark=${dark}: header row must render exactly 3 balanced slots [leftPhoneSlot, companion, rightActions]`);
-
-      const [leftSlot, centerSlot, rightSlot] = slots;
-      assert.ok(leftSlot && centerSlot && rightSlot);
-
-      const leftStyle = flattenStyle(leftSlot.props.style);
-      const rightStyle = flattenStyle(rightSlot.props.style);
-      assert.equal(leftStyle.flex, 1, `dark=${dark}: left header slot must use flex: 1 symmetry`);
-      assert.equal(rightStyle.flex, 1, `dark=${dark}: right header slot must use flex: 1 symmetry`);
+      // 2. Unified ExperimentalAssistantHub header renders living companion pill + Phone/Calendar/Memo/Bell actions
       assert.equal(
-        findNodes([leftSlot], (n) => n.tag === "Pressable" && n.props.testID === "mobile-default-home-phone-btn").length,
+        findNodes(tree, (n) => n.props.testID === "experimental-assistant-hub").length,
         1,
-        `dark=${dark}: left slot must render the single calm 手机 entry pill`,
+        `dark=${dark}: rendered AssistantScreen must mount unified ExperimentalAssistantHub`,
       );
-
-      // Center slot renders the living companion trigger
+      assert.equal(
+        findNodes(tree, (n) => n.tag === "Pressable" && n.props.testID === "experimental-team-btn").length,
+        1,
+        `dark=${dark}: header must render living companion switcher pill`,
+      );
       assert.ok(
-        findNodes([centerSlot], (n) => n.tag === "MobileLivingCompanion").length >= 1,
-        `dark=${dark}: center header slot must render MobileLivingCompanion`,
+        findNodes(tree, (n) => n.tag === "MobileLivingCompanion").length >= 1,
+        `dark=${dark}: header must render MobileLivingCompanion`,
       );
-
-      // 3. Right slot retains Memo ("备忘录") + Reminders ("bell-outline") shortcuts and reminder count badge
-      const memoBtn = findNodes([rightSlot], (n) => n.tag === "Pressable" && n.props.accessibilityLabel === "备忘录");
-      const bellBtn = findNodes(
-        [rightSlot],
-        (n) =>
-          (n.tag === "IconTile" && n.props.icon === "bell") ||
-          (n.tag === "View" && n.props.testID === "mobile-assistant-reminders-btn"),
+      assert.equal(
+        findNodes(tree, (n) => n.tag === "Pressable" && n.props.testID === "mobile-single-phone-entry-btn").length,
+        1,
+        `dark=${dark}: header must render single 随身手机 entry button`,
       );
-      assert.equal(memoBtn.length, 1, `dark=${dark}: right slot must render 备忘录 button`);
-      assert.equal(bellBtn.length, 1, `dark=${dark}: right slot must render reminders bell shortcut`);
-      assert.match(collectText([rightSlot]), /1/, `dark=${dark}: right slot must show reminder badge count`);
+      assert.equal(
+        findNodes(tree, (n) => n.tag === "Pressable" && n.props.accessibilityLabel === "备忘录").length,
+        1,
+        `dark=${dark}: header must render 备忘录 button`,
+      );
+      assert.equal(
+        findNodes(tree, (n) => n.tag === "Pressable" && n.props.testID === "experimental-needs-bell-btn").length,
+        1,
+        `dark=${dark}: header must render 需要你 bell shortcut`,
+      );
     }
   });
 

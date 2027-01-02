@@ -611,22 +611,22 @@ describe("Tea House Mobile: Flag, Zero Footprint, E2EE Store, UI & Hygiene", () 
 
   test("6. Mobile UI wiring, zero emojis, zero raw native controls, and brand-hygiene-watchdog cleanliness on apps/mobile/src", () => {
     const settingsSrc = stripComments(readMobileText("src/app/(tabs)/settings.tsx"));
+    const expSettingsSrc = stripComments(readMobileText("src/components/experimental/ExperimentalSettingsScreen.tsx"));
+    const rootLayoutSrc = stripComments(readMobileText("src/app/_layout.tsx"));
     const indexSrc = stripComments(readMobileText("src/app/(tabs)/index.tsx"));
     const teaViewSrc = stripComments(readMobileText("src/components/MobileTeaHouseView.tsx"));
     const teaStoreSrc = readMobileText("src/lib/teaHouse.ts");
     const teaHelpersSrc = readMobileText("src/lib/teaHouseHelpers.ts");
 
-    // Settings experimental toggle wiring
-    assert.match(settingsSrc, /伙伴（实验性）/);
-    assert.match(settingsSrc, /setTeaHouseEnabled/);
-    assert.match(settingsSrc, /多端同步的好友私聊与群聊（默认关闭，开启后在助理顶部显示伙伴栏目）/);
+    // Settings toggle wiring in unified ExperimentalSettingsScreen
+    assert.match(settingsSrc, /ExperimentalSettingsScreen/);
+    assert.match(expSettingsSrc, /title="伙伴"/);
+    assert.match(expSettingsSrc, /setTeaHouseEnabled/);
 
-    // Index segment gating + deep link + fallback
-    assert.match(indexSrc, /MobileTeaHouseView/);
-    assert.match(indexSrc, /getVisibleAssistantSegments/);
-    assert.match(indexSrc, /resolveActiveAssistantSegment/);
+    // Index destination gating + invite deep link (root layout owns global Linking.addEventListener)
+    assert.match(indexSrc, /assistantDestination/);
     assert.match(indexSrc, /parseTeaInviteLink/);
-    assert.match(indexSrc, /Linking\.addEventListener/);
+    assert.match(rootLayoutSrc, /Linking\.addEventListener/);
 
     // MobileTeaHouseView required features & Pocket primitives
     assert.match(teaViewSrc, /PocketSheet/);

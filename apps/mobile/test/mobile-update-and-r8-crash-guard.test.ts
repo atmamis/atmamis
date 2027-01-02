@@ -137,14 +137,16 @@ test("FEAT-MOBILE-UPDATE-OPTIN-01: Mobile auto-update reminder defaults OFF whil
   const storeSrc = readFileSync(new URL("../src/lib/store.ts", import.meta.url), "utf8");
   const promptSrc = readFileSync(new URL("../src/components/UpdatePrompt.tsx", import.meta.url), "utf8");
   const settingsSrc = readFileSync(new URL("../src/app/(tabs)/settings.tsx", import.meta.url), "utf8");
+  const expSettingsSrc = readFileSync(new URL("../src/components/experimental/ExperimentalSettingsScreen.tsx", import.meta.url), "utf8");
   const updateSrc = readFileSync(new URL("../src/lib/update.ts", import.meta.url), "utf8");
 
   assert.match(storeSrc, /updateAutoPrompt:\s*false/);
   assert.match(promptSrc, /autoPromptEnabled:\s*updateAutoPrompt/);
   assert.match(promptSrc, /if\s*\(!updateAutoPrompt\)\s*return;/);
   assert.match(updateSrc, /if\s*\(!s\.updateAutoPrompt\)\s*return;/);
-  assert.match(settingsSrc, /AutoUpdatePromptRow/);
-  assert.match(settingsSrc, /自动弹出更新提醒/);
+  assert.match(settingsSrc, /ExperimentalSettingsScreen/);
+  assert.match(expSettingsSrc, /updateAutoPrompt/);
+  assert.match(expSettingsSrc, /自动弹出更新提醒/);
 
   const stableRelease: MobileReleaseCandidate = {
     version: "0.3.27",
@@ -182,12 +184,12 @@ test("FEAT-MOBILE-UPDATE-OPTIN-01: Mobile auto-update reminder defaults OFF whil
   );
 });
 
-test("BUG-MOBILE-DEFENSIVE-PARSE-01: harness.ts and Settings AssistantConfigCard guard undefined payload fields", () => {
+test("BUG-MOBILE-DEFENSIVE-PARSE-01: harness.ts and assistantConfig.ts guard undefined payload fields", () => {
   const harnessSrc = readFileSync(new URL("../src/lib/harness.ts", import.meta.url), "utf8");
-  const settingsSrc = readFileSync(new URL("../src/app/(tabs)/settings.tsx", import.meta.url), "utf8");
+  const configSrc = readFileSync(new URL("../src/lib/assistantConfig.ts", import.meta.url), "utf8");
   assert.match(harnessSrc, /typeof harness === "string"/);
-  assert.match(settingsSrc, /Array\.isArray\(config\?\.models\)/);
-  assert.match(settingsSrc, /Array\.isArray\(config\?\.warnings\)/);
+  assert.match(configSrc, /Array\.isArray\(r\.models\)/);
+  assert.match(configSrc, /Array\.isArray\(res\.nodes\)/);
 });
 
 test("BUG-MOBILE-DIRECT-WS-URL-01: DirectLink.open rejects malformed port/host/ticket before calling native WebSocketModule.connect", async () => {

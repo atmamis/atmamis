@@ -147,10 +147,12 @@ test("FEAT-AVATAR-REEL-01: companion big-head portrait catalog has real WebP ass
   assert.equal(fallback.id, DEFAULT_ASSISTANT_AVATAR_ID);
 
   // Roll-out spring reel & pause/reduced-motion guardrails
+  const reducedMotionSrc = readFileSync(resolve(DESKTOP_ROOT, "src/lib/usePrefersReducedMotion.ts"), "utf8");
   assert.match(avatarChooserSrc, /asst-avatar-reel/);
   assert.match(avatarChooserSrc, /--reel-x/);
   assert.match(avatarChooserSrc, /--reel-rot/);
-  assert.match(avatarChooserSrc, /prefers-reduced-motion:\s*reduce/);
+  assert.match(avatarChooserSrc, /usePrefersReducedMotion\b/);
+  assert.match(reducedMotionSrc, /prefers-reduced-motion:\s*reduce/);
   assert.match(assistantCallCss, /@keyframes\s+asst-avatar-roll-out/);
   assert.match(assistantCallCss, /@keyframes\s+asst-reel-tray-in/);
   assert.match(assistantCallCss, /html\[data-app-focused="false"\]\s+\.asst-avatar-reel-item/);

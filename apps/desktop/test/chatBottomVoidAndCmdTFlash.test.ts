@@ -111,7 +111,7 @@ test("B-CVF-02: AgentsView attaches ResizeObserver to .t3-chat-column and does n
 
   // 2. Initial positioning block must NOT early-return before the autoFill scrollHeight <= clientHeight + 24 check.
   const initIdx = src.indexOf("if (!initialPositionedRef.current && hasAnyRows)");
-  const autoFillIdx = src.indexOf("autoFillCountRef.current < 3");
+  const autoFillIdx = src.indexOf("autoFillCountRef.current < 3", initIdx);
   assert.ok(initIdx > 0 && autoFillIdx > initIdx, "expected initial positioning and autoFill checks in AgentsView");
   const between = src.slice(initIdx, autoFillIdx);
   assert.doesNotMatch(

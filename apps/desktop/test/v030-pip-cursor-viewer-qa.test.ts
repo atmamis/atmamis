@@ -948,7 +948,7 @@ describe("4. CodeViewer, shellStore Escape dismiss, shortcuts IS_MAC, shell.css 
     const pipZ = Number(/\.aib-pip\s*\{[^}]*z-index:\s*(\d+)/.exec(pipCss)?.[1] ?? 0);
     assert.equal(pipZ, 44);
     assert.match(shellCss, /\.cmd-hint,\s*\.v3-spatial-hint\s*\{[^}]*z-index:\s*60/);
-    assert.match(shellCss, /\.v3-chord-hud\s*\{[^}]*z-index:\s*60/);
+    assert.match(shellCss, /\.v3-chord-hud\s*\{[^}]*z-index:\s*(?:60|var\(--z-tour,\s*3000\))/);
     assert.match(shellCss, /:root\[data-shortcut-hints\]\s+\.v3-tabs\s*\{[^}]*z-index:\s*4[6-9]/);
     assert.match(shellCss, /:root\[data-shortcut-hints\]\s+\.v3-brand[\s\S]*?z-index:\s*4[7-9]/);
   });

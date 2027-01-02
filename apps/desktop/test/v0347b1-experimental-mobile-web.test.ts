@@ -153,20 +153,17 @@ function makeAgent(overrides: Partial<Agent> & { key: string; deviceId: string }
 }
 
 describe("v0.3.47-beta.1 Experimental H5 / HarmonyOS Mobile Web Parity", () => {
-  test("1. settingsStore persists defaultAgentMode ('chat' | 'term') and defaults mobileUiV3 true with reversible Classic toggle", () => {
-    assert.equal(storeMod.settingsStore.get().mobileUiV3, true, "mobileUiV3 must default true for minimal focused layout");
+  test("1. settingsStore persists defaultAgentMode ('chat' | 'term') and strips retired mobileUiV3 flags", () => {
     assert.equal(storeMod.settingsStore.get().defaultAgentMode, "chat");
 
-    storeMod.updateSettings({ defaultAgentMode: "term", mobileUiV3: true });
+    storeMod.updateSettings({ defaultAgentMode: "term" });
     assert.equal(storeMod.settingsStore.get().defaultAgentMode, "term");
-    assert.equal(storeMod.settingsStore.get().mobileUiV3, true);
     const persisted = storeMod.parsePersistedPrefs(memStorage.get("herdr-pocket-client-prefs-v1"));
     assert.equal(persisted.defaultAgentMode, "term");
-    assert.equal(persisted.mobileUiV3, true);
+    assert.equal("mobileUiV3" in persisted, false);
 
-    storeMod.updateSettings({ defaultAgentMode: "chat", mobileUiV3: false });
+    storeMod.updateSettings({ defaultAgentMode: "chat" });
     assert.equal(storeMod.settingsStore.get().defaultAgentMode, "chat");
-    assert.equal(storeMod.settingsStore.get().mobileUiV3, false);
   });
 
   test("2. MobileAppShell renders 3-tab ExperimentalMobileTabBar, auto-hides on detail/workbench, and mounts Classic AssistantView synchronously outside Suspense", () => {
@@ -253,9 +250,8 @@ describe("v0.3.47-beta.1 Experimental H5 / HarmonyOS Mobile Web Parity", () => {
     const prevAsst = assistantStore.get();
     const prevBot = projectBotStore.get();
     try {
-      // Experimental mode: agents list shows 3-tab ExperimentalMobileTabBar + ExperimentalSessionsHubWeb
-      // Set server first so server-change subscriber does not reset seeded assistant items.
-      storeMod.settingsStore.set({ ...prevSettings, server: "https://pocket.example.com", mobileUiV3: true });
+      // Unified PhoneNavigationWeb: agents list shows 4-tab dock + ExperimentalSessionsHubWeb
+      storeMod.settingsStore.set({ ...prevSettings, server: "https://pocket.example.com" });
       storeMod.liveStore.set({
         ...prevLive,
         link: "online",
@@ -282,31 +278,24 @@ describe("v0.3.47-beta.1 Experimental H5 / HarmonyOS Mobile Web Parity", () => {
       );
       assert.match(expAgentsHtml, /data-testid="experimental-mobile-tabbar"/);
       assert.match(expAgentsHtml, /data-testid="experimental-sessions-hub-web"/);
+      assert.match(expAgentsHtml, /data-tour="mp-tab-devices"/);
       assert.match(expAgentsHtml, /data-testid="mp-exp-badge-agents">2</);
 
-      // Experimental mode: agent detail auto-hides tabbar (`no-tabs`)
+      // Unified shell: agent detail auto-hides tabbar (`no-tabs`)
       const expDetailHtml = renderWithToast(
         React.createElement(MobileAppShell, { ...baseShellProps, tab: "agents", selectedAgentKey: "h1/1" }),
       );
       assert.match(expDetailHtml, /mp-shell is-v3 no-tabs/);
       assert.equal(expDetailHtml.includes('data-testid="experimental-mobile-tabbar"'), false, "agent detail must auto-hide tabbar");
 
-      // Experimental mode: assistant tab renders ExperimentalAssistantHubWeb + tabbar
+      // Unified shell: assistant tab renders ExperimentalAssistantHubWeb + synchronous AssistantView + 4-tab dock
       const expAsstHtml = renderWithToast(
         React.createElement(MobileAppShell, { ...baseShellProps, tab: "assistant", selectedAgentKey: null }),
       );
       assert.match(expAsstHtml, /data-testid="experimental-assistant-hub-web"/);
+      assert.match(expAsstHtml, /class="assistant-pane-root"/, "AssistantView must render synchronously outside Suspense");
       assert.match(expAsstHtml, /data-testid="experimental-mobile-tabbar"/);
-
-      // Classic mode: assistant tab renders Classic AssistantView synchronously (outside Suspense) + classic 4-tab bar
-      storeMod.settingsStore.set({ ...prevSettings, server: "https://pocket.example.com", mobileUiV3: false });
-      const classicAsstHtml = renderWithToast(
-        React.createElement(MobileAppShell, { ...baseShellProps, tab: "assistant", selectedAgentKey: null }),
-      );
-      assert.match(classicAsstHtml, /class="assistant-pane-root"/, "Classic AssistantView must render synchronously outside Suspense");
-      assert.match(classicAsstHtml, /class="mp-tabbar"/);
-      assert.match(classicAsstHtml, /data-tour="mp-tab-devices"/);
-      assert.equal(classicAsstHtml.includes('data-testid="experimental-mobile-tabbar"'), false);
+      assert.match(expAsstHtml, /data-tour="mp-tab-devices"/);
     } finally {
       storeMod.settingsStore.set(prevSettings);
       storeMod.liveStore.set(prevLive);
@@ -409,16 +398,7 @@ describe("v0.3.47-beta.1 Experimental H5 / HarmonyOS Mobile Web Parity", () => {
         agents: { h1: [aBlocked, aWorking, aIdle], h2: [aOffline] },
       });
 
-      // Classic MobileAgentsTab when mobileUiV3=false
-      storeMod.settingsStore.set({ ...prevSettings, server: "https://pocket.example.com", mobileUiV3: false });
-      const classicAgentsHtml = renderWithToast(
-        React.createElement(MobileAgentsTab, { onSelectAgent: () => {}, onOpenDevices: () => {}, onOpenSettings: () => {} }),
-      );
-      assert.match(classicAgentsHtml, /mp-agents-topbar/);
-      assert.equal(classicAgentsHtml.includes('data-testid="experimental-sessions-hub-web"'), false);
-
       // Seed bot + Multi-Bot Room ({ roomId, name, memberBotIds, leadBotId, replyMode })
-      storeMod.settingsStore.set({ ...prevSettings, server: "https://pocket.example.com", mobileUiV3: true });
       projectBotStore.set({
         ...prevBot,
         overview: {
@@ -465,21 +445,20 @@ describe("v0.3.47-beta.1 Experimental H5 / HarmonyOS Mobile Web Parity", () => {
         webActiveRoomId: null,
       });
 
+      // MobileAgentsTab delegates unconditionally to unified ExperimentalSessionsHubWeb
       const withBotsSessionsHtml = renderWithToast(
         React.createElement(ExperimentalSessionsHubWeb, { onSelectAgent: () => {}, onOpenDevices: () => {} }),
       );
-      assert.match(withBotsSessionsHtml, /mp-exp-bot-strip/);
-      assert.match(withBotsSessionsHtml, /产品经理/);
-      assert.match(withBotsSessionsHtml, /发版评审室/);
+      assert.match(withBotsSessionsHtml, /data-testid="experimental-sessions-hub-web"/);
+      assert.equal(withBotsSessionsHtml.includes("mp-exp-bot-strip"), false, "sessions hub keeps bot strip decluttered onto Assistant tab");
 
       // ExperimentalAssistantHubWeb main view
       const asstMainHtml = renderWithToast(
         React.createElement(ExperimentalAssistantHubWeb, { onOpenAgent: () => {} }),
       );
       assert.match(asstMainHtml, /data-testid="experimental-assistant-hub-web"/);
+      assert.match(asstMainHtml, /data-testid="exp-web-assistant-switcher"/);
       assert.match(asstMainHtml, /data-testid="experimental-web-needs-bell"/);
-      assert.match(asstMainHtml, /data-testid="experimental-web-workspace-pill"/);
-      assert.match(asstMainHtml, /工作空间 · 1 台电脑在线 · 1 个运行中/);
       assert.match(asstMainHtml, /需要输入 · 等待确认任务/);
       assert.equal(asstMainHtml.includes("/v1/assistant/"), false, "rendered ExperimentalAssistantHubWeb must NEVER expose raw /v1/assistant/");
 
@@ -517,20 +496,30 @@ describe("v0.3.47-beta.1 Experimental H5 / HarmonyOS Mobile Web Parity", () => {
 
     const prevSettings = storeMod.settingsStore.get();
     try {
-      storeMod.updateSettings({ mobileUiV3: true, defaultAgentMode: "chat" });
-      const routedSettingsHtml = renderWithToast(
-        React.createElement(MobileSettingsTab, { onPairPhone: () => {}, onConnectRelay: () => {} }),
+      storeMod.updateSettings({ defaultAgentMode: "chat" });
+      // MobileSettingsTab delegates to unified 3-group/7-row PhoneSettingsWeb with top 默认会话视图 Hero
+      const phoneSettingsHtml = renderWithToast(
+        React.createElement(MobileSettingsTab, { onBack: () => {}, onPairPhone: () => {}, onConnectRelay: () => {}, onDevices: () => {} }),
       );
-      assert.match(routedSettingsHtml, /data-testid="experimental-settings-web"/);
-      assert.match(routedSettingsHtml, /data-testid="experimental-default-mode-hero"/);
-      assert.match(routedSettingsHtml, /默认会话视图/);
-      assert.match(routedSettingsHtml, /aria-selected="true"[^>]*>对话视图</);
-      assert.match(routedSettingsHtml, /aria-selected="false"[^>]*>终端视图</);
-      assert.match(routedSettingsHtml, /电脑与连接[\s\S]*外观与提醒[\s\S]*对话与助理[\s\S]*关于与诊断/);
-      assert.match(routedSettingsHtml, /data-testid="setting-mobile-ui-v3"/);
-      assert.match(routedSettingsHtml, /关闭即刻切回经典界面/);
-      assert.equal(routedSettingsHtml.includes("跨端小窗默认显示"), false, "Experimental mobile settings must omit desktop-only portalDisplayMode");
-      assert.equal(routedSettingsHtml.includes("portalDisplayMode"), false);
+      assert.match(phoneSettingsHtml, /data-testid="experimental-settings-web"/);
+      assert.match(phoneSettingsHtml, /data-testid="phone-settings-default"/);
+      assert.match(phoneSettingsHtml, /默认会话视图/);
+      assert.match(phoneSettingsHtml, /aria-pressed="true"[^>]*>对话 UI</);
+      assert.match(phoneSettingsHtml, /aria-pressed="false"[^>]*>终端 TUI</);
+
+      // ExperimentalSettingsWeb exposes 4 sections + experimental-default-mode-hero and omits retired mobileUiV3 / portalDisplayMode
+      const expSettingsHtml = renderWithToast(
+        React.createElement(ExperimentalSettingsWeb, { onPairPhone: () => {}, onConnectRelay: () => {} }),
+      );
+      assert.match(expSettingsHtml, /data-testid="experimental-settings-web"/);
+      assert.match(expSettingsHtml, /data-testid="experimental-default-mode-hero"/);
+      assert.match(expSettingsHtml, /默认会话视图/);
+      assert.match(expSettingsHtml, /aria-selected="true"[^>]*>对话视图</);
+      assert.match(expSettingsHtml, /aria-selected="false"[^>]*>终端视图</);
+      assert.match(expSettingsHtml, /电脑与连接[\s\S]*外观与提醒[\s\S]*对话与助理[\s\S]*关于与诊断/);
+      assert.equal(expSettingsHtml.includes('data-testid="setting-mobile-ui-v3"'), false, "retired mobileUiV3 toggle must stay absent");
+      assert.equal(expSettingsHtml.includes("跨端小窗默认显示"), false, "Experimental mobile settings must omit desktop-only portalDisplayMode");
+      assert.equal(expSettingsHtml.includes("portalDisplayMode"), false);
 
       // Toggling defaultAgentMode updates rendered selection immediately
       storeMod.updateSettings({ defaultAgentMode: "term" });
@@ -539,15 +528,6 @@ describe("v0.3.47-beta.1 Experimental H5 / HarmonyOS Mobile Web Parity", () => {
       );
       assert.match(termModeHtml, /aria-selected="false"[^>]*>对话视图</);
       assert.match(termModeHtml, /aria-selected="true"[^>]*>终端视图</);
-
-      // 1-tap rollback: disabling mobileUiV3 immediately restores Classic MobileSettingsTab
-      storeMod.updateSettings({ mobileUiV3: false });
-      const classicSettingsHtml = renderWithToast(
-        React.createElement(MobileSettingsTab, { onPairPhone: () => {}, onConnectRelay: () => {} }),
-      );
-      assert.match(classicSettingsHtml, /mp-settings-hero/);
-      assert.match(classicSettingsHtml, /让小羊更合你心意/);
-      assert.equal(classicSettingsHtml.includes('data-testid="experimental-settings-web"'), false);
     } finally {
       storeMod.settingsStore.set(prevSettings);
     }

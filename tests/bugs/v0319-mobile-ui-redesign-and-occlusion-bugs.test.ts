@@ -436,37 +436,36 @@ describe("B-319-MOB-05: Structural & UI-component-rule guardrails across all red
     "apps/mobile/src/components/MobileQuotasModal.tsx",
   ];
 
-  test("IMG_0305: V3 floating tab bar has opaque bottom safe-area backdrop tray and refined Agents corner badge", () => {
+  test("IMG_0305: V3 floating Liquid Glass tab bar anchors to bottom: 0 with transparent refraction overlay and zero overlapping tabBarBadge", () => {
     const layoutSrc = stripCommentsPreserveStrings(readRepo("apps/mobile/src/app/(tabs)/_layout.tsx"));
+    const tabBarSrc = stripCommentsPreserveStrings(readRepo("apps/mobile/src/components/experimental/ExperimentalTabBar.tsx"));
+    const stripSrc = stripCommentsPreserveStrings(readRepo("apps/mobile/src/components/experimental/PhoneTabStrip.tsx"));
     assert.match(layoutSrc, /function V3TabBarWithBackdrop/, "_layout.tsx must define V3TabBarWithBackdrop");
-    assert.match(layoutSrc, /position:\s*["']absolute["'][\s\S]{0,160}bottom:\s*0[\s\S]{0,200}backgroundColor:\s*p\.page/, "V3TabBarWithBackdrop must anchor solidly to bottom: 0 with opaque p.page background");
-    assert.match(layoutSrc, /tabBar=\{mobileUiV3\s*\?\s*\(props\)\s*=>\s*<V3TabBarWithBackdrop/, "_layout.tsx must mount V3TabBarWithBackdrop in V3 mode");
-    assert.equal(/\btabBarBadge\b/.test(layoutSrc), false, "_layout.tsx must replace overlapping React Navigation tabBarBadge with refined TabIcon corner badge");
-    assert.match(layoutSrc, /backgroundColor:\s*p\.primary[\s\S]{0,120}borderColor:\s*p\.surface[\s\S]{0,200}color:\s*p\.onPrimary/, "TabIcon badge must use semantic p.primary / p.onPrimary / p.surface tokens");
+    assert.match(layoutSrc, /position:\s*["']absolute["'][\s\S]{0,160}bottom:\s*0[\s\S]{0,200}backgroundColor:\s*["']transparent["']/, "V3TabBarWithBackdrop must anchor to bottom: 0 with transparent Liquid Glass refraction container");
+    assert.match(layoutSrc, /<ExperimentalTabBar\b/, "_layout.tsx must mount ExperimentalTabBar inside V3TabBarWithBackdrop");
+    assert.match(layoutSrc, /tabBar=\{renderPhoneBar\}/, "_layout.tsx must mount V3TabBarWithBackdrop via renderPhoneBar");
+    assert.equal(/\btabBarBadge\b/.test(layoutSrc), false, "_layout.tsx must not use overlapping React Navigation tabBarBadge");
+    assert.match(tabBarSrc, /<PocketGlassSurface\b/, "ExperimentalTabBar must render PocketGlassSurface floating pill");
+    assert.match(stripSrc, /color:\s*p\.onPrimary/, "PhoneTabStrip badge must use semantic p.onPrimary token");
   });
 
-  test("IMG_0305: Settings top card removes Bow/fonts.cute/LinearGradient/raw domain, moves v3 toggle lower, refines ThemeTile, and wires 订阅与额度", () => {
+  test("IMG_0305: Settings screen removes Bow/fonts.cute/LinearGradient/raw domain, classifies server mode semantically, and wires 订阅与额度", () => {
     const settingsSrc = stripCommentsPreserveStrings(readRepo("apps/mobile/src/app/(tabs)/settings.tsx"));
+    const expSettingsSrc = stripCommentsPreserveStrings(readRepo("apps/mobile/src/components/experimental/ExperimentalSettingsScreen.tsx"));
     const quotasModalSrc = stripCommentsPreserveStrings(readRepo("apps/mobile/src/components/MobileQuotasModal.tsx"));
 
-    assert.equal(/<Bow\b/.test(settingsSrc), false, "settings.tsx must remove oversized cartoon <Bow />");
-    assert.equal(/fonts\.cute/.test(settingsSrc), false, "settings.tsx must remove quirky fonts.cute headings");
-    assert.equal(/LinearGradient/.test(settingsSrc), false, "settings.tsx must remove blue-gray LinearGradient card background");
-    assert.equal(/\(server \?\? ""\)\.replace\(\/\^https\?:\\\/\\\//.test(settingsSrc), false, "settings.tsx must not render raw server domain strings in the device card");
+    for (const [label, src] of [
+      ["settings.tsx", settingsSrc],
+      ["ExperimentalSettingsScreen.tsx", expSettingsSrc],
+    ] as const) {
+      assert.equal(/<Bow\b/.test(src), false, `${label} must remove oversized cartoon <Bow />`);
+      assert.equal(/fonts\.cute/.test(src), false, `${label} must remove quirky fonts.cute headings`);
+      assert.equal(/LinearGradient/.test(src), false, `${label} must remove blue-gray LinearGradient card background`);
+      assert.equal(/\(server \?\? ""\)\.replace\(\/\^https\?:\\\/\\\//.test(src), false, `${label} must not render raw server domain strings`);
+    }
     assert.match(settingsSrc, /export\s*\{\s*classifyMobileServerMode\s*\}/, "settings.tsx must export classifyMobileServerMode");
-    assert.match(settingsSrc, /classifyMobileServerMode\(server\)/, "settings.tsx must classify server mode semantically");
-
-    // Appearance section must not lead with MobileUiV3Row
-    const appearanceIdx = settingsSrc.indexOf('<SectionHeader title="外观"');
-    const quotasIdx = settingsSrc.indexOf('<SectionHeader title="订阅与额度"');
-    const v3RowUseIdx = settingsSrc.indexOf("<MobileUiV3Row />");
-    assert.ok(appearanceIdx > 0 && quotasIdx > appearanceIdx, "settings.tsx must include 订阅与额度 section");
-    assert.ok(v3RowUseIdx > quotasIdx, "MobileUiV3Row must move below primary sections into secondary experimental section");
-
-    // ThemeTile refined 1.5px border (no chunky 2/2.5px border)
-    const themeTileSlice = settingsSrc.slice(settingsSrc.indexOf("function ThemeTile"));
-    assert.match(themeTileSlice, /borderWidth:\s*1\.5/, "ThemeTile must use sleek 1.5px accent border");
-    assert.equal(/borderWidth:\s*2(?:\.5)?\b/.test(themeTileSlice), false, "ThemeTile must remove chunky 2px/2.5px thick borders");
+    assert.match(expSettingsSrc, /classifyMobileServerMode\(server\)/, "ExperimentalSettingsScreen must classify server mode semantically");
+    assert.match(expSettingsSrc, /MobileQuotasModal/, "ExperimentalSettingsScreen must wire MobileQuotasModal");
 
     // Multi-host quotas wiring
     assert.match(quotasModalSrc, /aggregateMultiHostQuotas/, "MobileQuotasModal must aggregate via aggregateMultiHostQuotas");

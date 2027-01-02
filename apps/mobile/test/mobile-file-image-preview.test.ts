@@ -755,10 +755,10 @@ test("new & updated mobile and HarmonyOS NEXT files obey zero-emoji, palette, wi
   assert.ok(/onSelectTarget=\{setFileTarget\}/.test(routeSrc));
   assert.ok(/canUseMobileChatUi/.test(routeSrc));
 
-  // HarmonyOS NEXT MobileAgentDetail.tsx adds direct 文件 tab mounting lazy WorkbenchView mobileLayout
+  // HarmonyOS NEXT MobileAgentDetail.tsx exposes files view mounting lazy WorkbenchView mobileLayout
   const harmonySrc = await readRepoRelative("../../desktop/src/mobile/MobileAgentDetail.tsx");
   assert.ok(/type\s+DetailSeg\s*=[^;\n]*["']files["']/.test(harmonySrc), "MobileAgentDetail DetailSeg must include files");
   assert.ok(/const\s+WorkbenchView\s*=\s*lazy\(/.test(harmonySrc), "MobileAgentDetail must lazy-import WorkbenchView");
   assert.ok(/<WorkbenchView\s+agentKey=\{agent\.key\}\s+mobileLayout\s*\/>/.test(harmonySrc), "MobileAgentDetail must mount WorkbenchView mobileLayout");
-  assert.ok(/id:\s*["']files["'][^}]*label:\s*["']文件["']/.test(harmonySrc), "MobileAgentDetail must render 文件 tab");
+  assert.ok(/data-testid="mobile-detail-nav-files"/.test(harmonySrc) && /工作区文件/.test(harmonySrc), "MobileAgentDetail must expose 工作区文件 navigation entry");
 });

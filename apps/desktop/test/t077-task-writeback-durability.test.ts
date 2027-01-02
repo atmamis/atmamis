@@ -788,7 +788,7 @@ describe("T-34c Real Chrome Writeback Durability E2E", () => {
     assert.equal(relay.listTasks().filter((x) => x.title === "丢回执浏览器核对").length, 1);
 
     // Case 4: MobileTasksPane lost-ACK 504 toggle -> confirmed "done" with ZERO residual error banner contradiction!
-    await page.evalJson(`document.querySelector('[data-testid="mobile-open-tasks-btn"]').click()`);
+    await page.evalJson(`document.querySelector('[data-testid="experimental-web-tasks-btn"]').click()`);
     const lostTask = relay.listTasks().find((x) => x.title === "丢回执浏览器核对")!;
     await page.waitFor(`!!document.querySelector('[data-testid="mobile-task-row-${lostTask.id}"]')`);
     relay.setPostMode("lost504");
@@ -810,7 +810,7 @@ describe("T-34c Real Chrome Writeback Durability E2E", () => {
     await fillAndSend("/task 待远端删除任务 P1");
     await page.waitFor(`document.body.innerText.includes("已添加任务：待远端删除任务")`);
 
-    await page.evalJson(`document.querySelector('[data-testid="mobile-open-tasks-btn"]').click()`);
+    await page.evalJson(`document.querySelector('[data-testid="experimental-web-tasks-btn"]').click()`);
     const editTask = relay.listTasks().find((x) => x.title === "待冲突检验任务")!;
     const delTask = relay.listTasks().find((x) => x.title === "待远端删除任务")!;
     await page.waitFor(`!!document.querySelector('[data-testid="mobile-task-row-${editTask.id}"]') && !!document.querySelector('[data-testid="mobile-task-row-${delTask.id}"]')`);

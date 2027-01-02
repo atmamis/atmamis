@@ -121,8 +121,8 @@ function makeAgent(overrides: Partial<Agent> & { key: string; deviceId: string }
   } as Agent;
 }
 
-describe("1. mobileUiDefaultPolicy: minimal default + legacy upgrade + reversible Classic lock", () => {
-  test("fresh installs default to mobileUiV3=true and legacy false without explicit lock upgrades cleanly", () => {
+describe("1. mobileUiDefaultPolicy: unified minimal layout & legacy migration", () => {
+  test("fresh installs and legacy saved classic flags unify cleanly to mobileUiV3=true", () => {
     assert.equal(DEFAULT_MOBILE_UI_V3, true);
     const fresh = resolveMobileUiDefaultPolicy({});
     assert.deepEqual(fresh, {
@@ -142,30 +142,30 @@ describe("1. mobileUiDefaultPolicy: minimal default + legacy upgrade + reversibl
       explicitClassicLocked: true,
       policyVersion: MOBILE_UI_DEFAULT_POLICY_VERSION,
     });
-    assert.equal(explicitClassic.mobileUiV3, false);
-    assert.equal(explicitClassic.mobileUiClassicLocked, true);
-    assert.equal(explicitClassic.migratedFromLegacyDefault, false);
+    assert.equal(explicitClassic.mobileUiV3, true);
+    assert.equal(explicitClassic.mobileUiClassicLocked, false);
+    assert.equal(explicitClassic.migratedFromLegacyDefault, true);
   });
 
-  test("toggle patch is bidirectionally reversible and URL override takes precedence", () => {
-    const toClassic = buildMobileUiTogglePatch(false);
-    assert.equal(toClassic.mobileUiV3, false);
-    assert.equal(toClassic.mobileUiClassicLocked, true);
-    const backToMinimal = buildMobileUiTogglePatch(true);
-    assert.equal(backToMinimal.mobileUiV3, true);
-    assert.equal(backToMinimal.mobileUiClassicLocked, false);
+  test("legacy toggle patches normalize cleanly to unified layout regardless of old flag or URL override", () => {
+    const normalizedFalse = buildMobileUiTogglePatch(false);
+    assert.equal(normalizedFalse.mobileUiV3, true);
+    assert.equal(normalizedFalse.mobileUiClassicLocked, false);
+    const normalizedTrue = buildMobileUiTogglePatch(true);
+    assert.equal(normalizedTrue.mobileUiV3, true);
+    assert.equal(normalizedTrue.mobileUiClassicLocked, false);
 
-    const urlClassic = resolveMobileUiDefaultPolicy({ savedMobileUiV3: true, urlOverride: false });
-    assert.equal(urlClassic.mobileUiV3, false);
-    const urlMinimal = resolveMobileUiDefaultPolicy({
+    const urlFalse = resolveMobileUiDefaultPolicy({ savedMobileUiV3: true, urlOverride: false });
+    assert.equal(urlFalse.mobileUiV3, true);
+    const urlTrue = resolveMobileUiDefaultPolicy({
       savedMobileUiV3: false,
       explicitClassicLocked: true,
       urlOverride: true,
     });
-    assert.equal(urlMinimal.mobileUiV3, true);
+    assert.equal(urlTrue.mobileUiV3, true);
 
-    assert.ok(resolveMobileUiLayoutCopy(true).rollbackActionLabel.includes("经典"));
-    assert.ok(resolveMobileUiLayoutCopy(false).rollbackActionLabel.includes("极简"));
+    assert.ok(resolveMobileUiLayoutCopy(true).activeValueLabel.length > 0);
+    assert.ok(resolveMobileUiLayoutCopy(false).activeValueLabel.length > 0);
   });
 });
 

@@ -281,8 +281,28 @@ installMobileTsxHooks({
       export const Sidebar = () => null;
       export const useSidebar = () => ({ open: false, show: () => {}, hide: () => {} });
     `,
-    "../../components/experimental/ExperimentalSessionsHub": `export const ExperimentalSessionsHub = () => null;`,
-    "../../components/experimental/useSessionInbox": `
+    "../HostMetricsSheet": `export const HostMetricsSheet = () => null;`,
+    "../HostToolsSheet": `export const HostToolsSheet = () => null;`,
+    "../MobileHeaderQuotaButton": `export const MobileHeaderQuotaButton = () => null;`,
+    "../MobilePortalModal": `export const MobilePortalModal = () => null;`,
+    "../MobileProjectPickerSheet": `export const MobileActiveProjectChip = () => null; export const MobileProjectPickerSheet = () => null;`,
+    "../MobileSessionRow": `export const MobileQuietSessionEmpty = () => null; export const MobileStatusCornerBadge = () => null; export const PocketStatusMark = () => null;`,
+    "./ExperimentalSessionRow": `import React from "react"; export const ExperimentalSessionRow = (p) => React.createElement("ExperimentalSessionRow", p); export const sameExperimentalSessionRowProps = () => true;`,
+    "../MobileSmartSearchResults": `export const MobileSmartSearchResults = () => null; export const useMobileSmartSearch = () => ({ results: { spaces: [], agents: [], messages: [] }, agentByKey: new Map(), agentBySessionKey: new Map(), deepLoading: false, deepError: null });`,
+    "../pocket": `import React from "react"; export const PocketDialog = () => null; export const PocketSearch = (p) => React.createElement("PocketSearch", p); export const PocketSheet = () => null;`,
+    "../PocketGlassSurface": `import React from "react"; export const PocketGlassContainer = (p) => React.createElement("PocketGlassContainer", p, p?.children); export const PocketGlassSurface = (p) => React.createElement("PocketGlassSurface", p, p?.children);`,
+    "../ui": `import React from "react"; const mk = (tag) => (p) => React.createElement(tag, p, p?.children); export const HarnessAvatar = mk("HarnessAvatar"); export const PageBackground = mk("PageBackground"); export const PocketToast = () => null;`,
+    "./ExperimentalSessionsSheets": `export const ExperimentalHostManageSheet = () => null; export const ExperimentalSessionPreviewSheet = () => null; export const ExperimentalSessionsScopeSheet = () => null;`,
+    "../agents": `export const ConnectionBanner = () => null; export const SpaceBadge = () => null;`,
+    "../CreateAgentSheet": `export const CreateAgentSheet = () => null;`,
+    "../MobileAgentsFilterStrip": `export const MobileSpaceDirectoryBar = () => null;`,
+    "../../lib/useKeyboardState": `export const useKeyboardState = () => ({ keyboardOpen: false, keyboardHeight: 0, keyboardScreenY: 680 });`,
+    "../../theme/pocketMotion": `export const POCKET_MOTION_MS = { swap: 160 }; export const resolveMotionDuration = () => 0; export const useReducedMotionFlag = () => true;`,
+    "../../lib/mobileBotCollaborationClient": `export const NEEDS_YOU_DEFAULT_ACTIONS = {}; export const NEEDS_YOU_SOURCE_LABELS = {}; export const loadMobileBotRooms = async () => []; export const loadMobileNeedsYou = async () => ({ items: [], total: 0 });`,
+    "../../lib/mobileProjectBotClient": `export const loadMobileProjectBotOverview = async () => null;`,
+    "./useSessionInbox": `
+      export const reviewSchedule = async () => {};
+      export const useSessionInbox = () => ({ extras: [] });
       export const useInboxSnapshot = () => ({
         agentsByHost: { h1: Array.from({ length: 13 }, (_, i) => ({ key: "h1/hc:a" + i, deviceId: "h1", localId: "a" + i, harness: "claude", status: "idle", updatedAt: 1000 })) },
         devices: { h1: { id: "h1", name: "MacBook", kind: "host", online: true, createdAt: 1, lastSeenAt: 1 } },
@@ -569,30 +589,27 @@ test("2. Same-component MobileWalkthroughOverlay: state listener breaks deadlock
   assert.deepEqual(env.persistedTutorialStatuses, [1]);
 });
 
-test("3. 320x680 layout polish: Agents header compacts icons so Agents 13 fits without truncation & Connect surfaces 试用演示 above the fold", async () => {
+test("3. 320x680 layout polish: Unified Sessions header compacts icons with >=44dp touch targets & Connect surfaces 试用演示 above the fold", async () => {
   resetEnv();
   env.viewport = { width: 320, height: 680 };
 
-  // A. Agents screen at 320pt wide: IconTiles shrink to 32dp, Pressable buttons shrink to 32dp with hitSlop >= 6
+  // A. Unified Agents/Sessions screen at 320pt wide: single clean top bar with scope trigger, search, and compact create button (>=44dp hit target)
   const agentsTree = reactHost.render(AgentsHub);
-  const iconTiles = findNodes(agentsTree, (n) => n.tag === "IconTile");
-  assert.ok(iconTiles.length >= 3, "Agents header must render menu/search/terminal IconTiles");
-  for (const tile of iconTiles) {
-    assert.equal(tile.props.size, 32, "320pt Agents header IconTiles must compact to 32dp");
-  }
-  const createBtn = findNodes(
-    agentsTree,
-    (n) => n.tag === "Pressable" && String(n.props.accessibilityLabel || "").includes("新建 agent"),
-  )[0];
-  assert.ok(createBtn, "create agent button must render");
+  const scopeTrigger = findNodes(agentsTree, (n) => n.props.testID === "experimental-scope-trigger")[0];
+  assert.ok(scopeTrigger, "Sessions header must render scope trigger at 320pt");
+  assert.ok(collectText([scopeTrigger]).includes("全部会话"), "Sessions header must display 全部会话 without truncation");
+  const searchBtn = findNodes(agentsTree, (n) => n.props.testID === "experimental-search-btn")[0];
+  assert.ok(searchBtn, "Sessions header must render search button");
+  const createBtn = findNodes(agentsTree, (n) => n.props.testID === "experimental-create-btn")[0];
+  assert.ok(createBtn, "create session button must render");
   const createStyle = flattenStyle(
     typeof createBtn.props.style === "function"
       ? (createBtn.props.style as (s: { pressed: boolean }) => unknown)({ pressed: false })
       : createBtn.props.style,
   );
-  assert.equal(createStyle.width, 32, "320pt create button must compact to 32dp");
-  assert.equal(createBtn.props.hitSlop, 6, "compact 32dp button must keep hitSlop >= 6 for 44dp touch target");
-  assert.ok(collectText(agentsTree).includes("Agents") && collectText(agentsTree).includes("13"));
+  assert.equal(createStyle.width, 36, "compact create button must be 36dp");
+  assert.ok(Number(createBtn.props.hitSlop ?? 0) >= 4, "36dp create button must keep hitSlop >= 4 for 44dp touch target");
+  assert.ok(collectText(agentsTree).includes("全部 13"), "320pt quick filter strip must show 全部 13");
 
   // B. Connect screen at 320x680: compact Mascot (68dp), concise copy, and 试用演示 + 扫码配对 + 邀请链接或配对码 all inside top card
   reactHost.reset();

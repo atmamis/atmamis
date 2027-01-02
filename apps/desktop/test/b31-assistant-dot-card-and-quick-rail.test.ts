@@ -459,22 +459,28 @@ test("real browser H5 (390x844): compact multi-assistant switcher strip switches
     await page.evalJson("run()");
     for (const theme of ["light", "dark"] as const) {
       await page.evalJson(`document.documentElement.dataset.theme = "${theme}"`);
-      await page.waitFor(`Boolean(document.querySelector('[data-testid="experimental-web-assistant-strip"]'))`);
-      const click = async (id: string) => {
+      await page.waitFor(`Boolean(document.querySelector('[data-testid="exp-web-assistant-switcher"]'))`);
+      const clickEl = async (selectorJs: string, label: string) => {
+        await page.evalJson("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
         const pt = await page.evalJson(`(() => {
-          const el = document.querySelector('[data-testid="${id}"]');
+          const el = ${selectorJs};
+          if (!el) return { ok: false, missing: true };
           const r = el.getBoundingClientRect();
           return { x: r.left + r.width / 2, y: r.top + r.height / 2, ok: r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
         })()`);
-        assert.equal(pt.ok, true, `${theme}: ${id} must be unclipped and clickable`);
+        assert.equal(pt.ok, true, `${theme}: ${label} must be unclipped and clickable (${JSON.stringify(pt)})`);
         for (const type of ["mousePressed", "mouseReleased"]) {
           await page.send("Input.dispatchMouseEvent", { type, x: pt.x, y: pt.y, button: "left", clickCount: 1 });
         }
       };
-      await click("exp-web-quick-switch-h5-bot-1");
-      await page.waitFor(`document.querySelector('[data-testid="exp-web-quick-switch-h5-bot-1"]')?.getAttribute("aria-current") === "page"`);
-      await click("exp-web-quick-switch-main");
-      await page.waitFor(`document.querySelector('[data-testid="exp-web-quick-switch-main"]')?.getAttribute("aria-current") === "page"`);
+      await clickEl(`document.querySelector('[data-testid="exp-web-assistant-switcher"]')`, "exp-web-assistant-switcher");
+      await page.waitFor(`Boolean([...document.querySelectorAll('.mp-exp-modal-item')].find(el => el.textContent?.includes('测试')))`);
+      await clickEl(`[...document.querySelectorAll('.mp-exp-modal-item')].find(el => el.textContent?.includes('测试'))`, "specialist row");
+      await page.waitFor(`!document.querySelector('[role="dialog"]') && Boolean(document.querySelector('[data-testid="exp-web-assistant-switcher"]')?.textContent?.includes('测试'))`);
+      await clickEl(`document.querySelector('[data-testid="exp-web-assistant-switcher"]')`, "exp-web-assistant-switcher (return)");
+      await page.waitFor(`Boolean([...document.querySelectorAll('[role="dialog"] button')].find(el => el.textContent?.includes('切回主对话')))`);
+      await clickEl(`[...document.querySelectorAll('[role="dialog"] button')].find(el => el.textContent?.includes('切回主对话'))`, "切回主对话");
+      await page.waitFor(`!document.querySelector('[role="dialog"]') && !document.querySelector('[data-testid="exp-web-assistant-switcher"]')?.textContent?.includes('测试')`);
     }
     assert.deepEqual(page.pageErrors, []);
     assert.deepEqual(page.consoleErrors, []);

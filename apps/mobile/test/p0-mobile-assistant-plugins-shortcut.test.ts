@@ -173,41 +173,41 @@ installMobileTsxHooks({
 const { useSettings } = await import("../src/lib/store.ts");
 const { default: AssistantScreen } = await import("../src/app/(tabs)/index.tsx");
 
-test("Mobile AssistantScreen renders 1-tap 助理插件 shortcut button in balanced header and routes to /assistant-config/plugins?tab=plugins", () => {
-  useSettings.setState({ mobileUiV3: false });
+test("Mobile AssistantScreen renders unified hub header with 1-tap Phone, Calendar (/calendar), Memo, and Needs-You actions", () => {
+  useSettings.setState({ mobileUiV3: true });
   const pushed = (globalThis as Record<string, unknown>)[PUSH_KEY] as string[];
   pushed.length = 0;
 
   const tree = host.render(() => (AssistantScreen as unknown as () => RenderedNode)());
-  const btnNodes = findNodes(
+  const calBtns = findNodes(
     tree,
-    (n) => n.tag === "Pressable" && n.props.testID === "mobile-assistant-plugins-btn",
+    (n) => n.tag === "Pressable" && n.props.testID === "mobile-hub-open-calendar-btn",
   );
-  assert.equal(btnNodes.length, 1, "Expected exactly 1 mobile-assistant-plugins-btn in AssistantScreen header");
-  const btn = btnNodes[0]!;
-  assert.equal(btn.props.accessibilityLabel, "助理插件");
+  assert.equal(calBtns.length, 1, "Expected exactly 1 mobile-hub-open-calendar-btn in unified AssistantScreen header");
+  const calBtn = calBtns[0]!;
+  assert.equal(calBtn.props.accessibilityLabel, "日历与日程");
 
-  // Trigger real onPress handler -> navigates directly to plugins tab
-  const onPress = btn.props.onPress as (() => void) | undefined;
+  // Trigger real onPress handler -> navigates directly to /calendar
+  const onPress = calBtn.props.onPress as (() => void) | undefined;
   assert.equal(typeof onPress, "function");
   onPress!();
-  assert.deepEqual(pushed, ["/assistant-config/plugins?tab=plugins"]);
+  assert.deepEqual(pushed, ["/calendar"]);
 
-  // Verify header symmetry preserved (left & right slots balanced with flex: 1; left hosts calm Phone pill)
-  const headerRows = findNodes(tree, (n) => {
-    if (n.tag !== "View") return false;
-    const st = flattenStyle(n.props.style);
-    return st.flexDirection === "row" && st.minHeight === 56;
-  });
-  assert.equal(headerRows.length, 1);
-  const slots = headerRows[0]!.children.filter((c): c is RenderedNode => typeof c !== "string");
-  assert.ok(slots.length === 2 || slots.length === 3);
-  const leftStyle = flattenStyle(slots[0]!.props.style);
-  const rightStyle = flattenStyle(slots[slots.length - 1]!.props.style);
-  assert.equal(leftStyle.flex, 1);
-  assert.equal(rightStyle.flex, 1);
+  // Verify unified header controls are present alongside the living companion switcher pill
   assert.equal(
-    findNodes([slots[0]!], (n) => n.tag === "Pressable" && n.props.testID === "mobile-default-home-phone-btn").length,
+    findNodes(tree, (n) => n.tag === "Pressable" && n.props.testID === "experimental-team-btn").length,
+    1,
+  );
+  assert.equal(
+    findNodes(tree, (n) => n.tag === "Pressable" && n.props.testID === "mobile-single-phone-entry-btn").length,
+    1,
+  );
+  assert.equal(
+    findNodes(tree, (n) => n.tag === "Pressable" && n.props.testID === "mobile-hub-open-memo-btn").length,
+    1,
+  );
+  assert.equal(
+    findNodes(tree, (n) => n.tag === "Pressable" && n.props.testID === "experimental-needs-bell-btn").length,
     1,
   );
 });

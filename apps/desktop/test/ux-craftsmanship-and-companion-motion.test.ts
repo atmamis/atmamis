@@ -184,10 +184,12 @@ test("UX-CRAFT-04: Message-reactive companion expressions, full-color MP4 pack, 
   assert.equal(resolveAssistantMotionAsset("xiaoyang-color", "happy"), "motion/xiaoyang-color/happy.mp4");
 
   // Reduced-motion & focus-aware video pause guardrails (including live runtime matchMedia change subscription)
+  const reducedMotionSrc = readFileSync(resolve(DESKTOP_ROOT, "src/lib/usePrefersReducedMotion.ts"), "utf8");
   assert.match(avatarChooserSrc, /visibilitychange/);
   assert.match(avatarChooserSrc, /asst-bighead-video/);
-  assert.match(avatarChooserSrc, /function usePrefersReducedMotion\b/);
-  assert.match(avatarChooserSrc, /mq\.addEventListener\("change"/);
-  assert.match(avatarChooserSrc, /mq\.removeEventListener\("change"/);
+  assert.match(avatarChooserSrc, /usePrefersReducedMotion\b/);
+  assert.match(reducedMotionSrc, /export function usePrefersReducedMotion\b/);
+  assert.match(reducedMotionSrc, /mq\.addEventListener\("change"/);
+  assert.match(reducedMotionSrc, /mq\.removeEventListener\("change"/);
   assert.doesNotMatch(assistantCallCss, /:has\(/);
 });

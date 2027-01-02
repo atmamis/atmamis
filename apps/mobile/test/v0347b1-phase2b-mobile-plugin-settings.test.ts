@@ -601,7 +601,7 @@ describe("v0.3.47-beta.1 Phase 2B: Mobile Plugin Zero-Burden & Experimental Sett
     }
   });
 
-  test("4. ExperimentalSettingsScreen renders strictly 4 sections, interactive 助理与团队 核心能力 switches, and zero emojis/forbidden copy across Light & Dark", async () => {
+  test("4. ExperimentalSettingsScreen renders unified 3-group settings shell, interactive 助理与模型 核心能力 switches, and zero emojis/forbidden copy across Light & Dark", async () => {
     assert.deepEqual(
       EXPERIMENTAL_SETTINGS_SECTIONS.map((s) => [s.id, s.title]),
       [
@@ -640,16 +640,16 @@ describe("v0.3.47-beta.1 Phase 2B: Mobile Plugin Zero-Burden & Experimental Sett
 
       const tree = host.render(RenderSettings, {});
       const sectionHeaders = findNodes(tree, (n) => n.tag === "SectionHeader").map((n) => n.props.title);
-      assert.deepEqual(sectionHeaders, ["电脑与连接", "外观与提醒", "对话与助理", "关于与诊断"]);
+      assert.deepEqual(sectionHeaders, ["电脑与连接", "外观与提醒", "对话与助理"]);
 
       const baseText = collectText(tree);
       assert.equal(EMOJI_RE.test(baseText), false, "ExperimentalSettingsScreen must render ZERO emojis");
       assert.equal(FORBIDDEN_RE.test(baseText), false, "ExperimentalSettingsScreen must render ZERO forbidden wording");
       assert.equal(baseText.includes("/v1/assistant/"), false, "ExperimentalSettingsScreen must render ZERO raw /v1/assistant/ paths");
 
-      // Tap "助理与团队" row to open PocketSheet with 1-tap 核心能力 switches
-      const assistantRowBtn = findNodes(tree, (n) => n.tag === "Pressable" && n.props.accessibilityLabel === "助理与团队")[0];
-      assert.ok(assistantRowBtn, "expected '助理与团队' row");
+      // Tap "助理与模型" row to open PocketSheet with 1-tap 核心能力 switches
+      const assistantRowBtn = findNodes(tree, (n) => n.tag === "Pressable" && n.props.accessibilityLabel === "助理与模型")[0];
+      assert.ok(assistantRowBtn, "expected '助理与模型' row");
       (assistantRowBtn.props.onPress as () => void)();
 
       const sheetTree = host.render(RenderSettings, {});
@@ -684,8 +684,9 @@ describe("v0.3.47-beta.1 Phase 2B: Mobile Plugin Zero-Burden & Experimental Sett
       assert.equal(collectText(findNodes(updatedSheetTree, (n) => n.props.testID === "experimental-cap-status-opencu")), "已就绪");
       assert.equal(collectText(findNodes(updatedSheetTree, (n) => n.props.testID === "experimental-cap-status-aibrowser")), "已开启");
 
-      // Tap "扩展能力" row -> navigates to /assistant-config/plugins
-      const pluginsRowBtn = findNodes(updatedSheetTree, (n) => n.tag === "Pressable" && n.props.accessibilityLabel === "扩展能力")[0];
+      // Tap "扩展能力" row inside 核心能力 sheet -> navigates to /assistant-config/plugins
+      const coreCapsNode = findNodes(updatedSheetTree, (n) => n.props.testID === "experimental-settings-core-capabilities")[0]!;
+      const pluginsRowBtn = findNodes([coreCapsNode], (n) => n.tag === "Pressable" && n.props.accessibilityLabel === "扩展能力")[0];
       assert.ok(pluginsRowBtn);
       (pluginsRowBtn.props.onPress as () => void)();
       assert.ok(

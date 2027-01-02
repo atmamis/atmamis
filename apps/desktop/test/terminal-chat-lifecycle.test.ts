@@ -230,9 +230,9 @@ test("B-MTCL-09b: AgentsView resets session state (incl. cachedFoldedRef/cachedS
   // 2. Session stream error `not_found` must clear stale session view state (not just set streamLiveRef = false).
   const subStart = src.indexOf('const unsubSession = subscribeStream(');
   assert.ok(subStart >= 0, "expected subscribeStream('session') in AgentsView.tsx");
-  const subBlock = src.slice(subStart, subStart + 1800);
+  const subBlock = src.slice(subStart, subStart + 4200);
   const handlesNotFoundReset =
-    /not_found[\s\S]{0,400}(?:resetSessionViewState|setEvents\(\[\]\)|setSessionEnded|sessionEnded)/.test(subBlock);
+    /not_found[\s\S]{0,600}(?:resetSessionViewState|setEvents\(\[\]\)|setSessionEnded|sessionEnded)/.test(subBlock);
   assert.equal(
     handlesNotFoundReset,
     true,

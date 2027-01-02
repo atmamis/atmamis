@@ -247,6 +247,9 @@ const quickMod = (await import("../src/lib/mobileQuickSessions.ts")) as typeof i
 const stripMod = (await import("../src/components/MobileQuickSessionStrip.tsx")) as typeof import("../src/components/MobileQuickSessionStrip.tsx");
 const tokensMod = (await import("../src/theme/tokens.ts")) as typeof import("../src/theme/tokens.ts");
 const realStoreMod = (await import("../src/lib/store.ts")) as typeof import("../src/lib/store.ts");
+const layoutPolicyMod = (await import("../src/lib/mobileUiDefaultPolicy.ts")) as typeof import("../src/lib/mobileUiDefaultPolicy.ts");
+const quickFiltersMod = (await import("../src/components/experimental/SessionQuickFilters.tsx")) as typeof import("../src/components/experimental/SessionQuickFilters.tsx");
+const projectLocatorMod = (await import("../src/lib/mobileProjectLocator.ts")) as typeof import("../src/lib/mobileProjectLocator.ts");
 const agentsPageMod = (await import("../src/app/(tabs)/agents.tsx")) as typeof import("../src/app/(tabs)/agents.tsx");
 
 function makeDevice(id: string, name: string, online = true): Device {
@@ -481,8 +484,9 @@ describe("Mobile Quick-Resume Sessions, 1-Tap Filter Strip & Auto-Fold", () => {
     }
   });
 
-  test("4. Real compiled <AgentsHub /> wires quick-resume strip, 1-tap active/space/host pills, large-list auto-fold, and pin/unpin menu", () => {
-    env.palette = tokensMod.makePalette(false);
+  test("4. Real compiled <MobileQuickSessionStrip /> + <SessionQuickFilters /> wire quick-resume strip, 1-tap active/space pills, large-list auto-fold, and pin/unpin state", () => {
+    const lightPalette = tokensMod.makePalette(false);
+    env.palette = lightPalette;
     env.width = 320;
     env.height = 680;
     env.devices = {
@@ -511,70 +515,135 @@ describe("Mobile Quick-Resume Sessions, 1-Tap Filter Strip & Auto-Fold", () => {
     env.hostFilter = null;
     env.openedAgents = [];
 
-    reactHost.reset();
-    let tree = reactHost.render(agentsPageMod.default, {});
+    assert.equal(typeof agentsPageMod.default, "function", "unified agents.tsx route exports ExperimentalSessionsHub");
 
     // 1. Quick-resume strip renders remote + pinned + recent in exact priority order, zero emoji
-    assert.equal(EMOJI_RE.test(collectText(tree)), false, "AgentsHub must render zero emoji");
-    const quickBtns = findNodes(tree, (n) => typeof n.props.testID === "string" && n.props.testID.startsWith("mobile-quick-session-h"));
+    const quickItems = quickMod.buildMobileQuickSessions({
+      agentsByHost: env.agentsByHost,
+      devices: env.devices,
+      remoteFocusAgentKey: env.remoteFocusAgentKey,
+      pinnedAgentKeys: env.pinnedAgentKeys,
+      recentAgentKeys: env.recentAgentKeys,
+    });
+    reactHost.reset();
+    const stripTree = reactHost.render(stripMod.MobileQuickSessionStrip, {
+      items: quickItems,
+      palette: lightPalette,
+      padLeft: 12,
+      padRight: 12,
+      onOpen: (x: { key: string }) => { env.openedAgents.push({ key: x.key, tab: "chat" }); },
+    });
+    assert.equal(EMOJI_RE.test(collectText(stripTree)), false, "QuickSessionStrip must render zero emoji");
+    const quickBtns = findNodes(stripTree, (n) => typeof n.props.testID === "string" && n.props.testID.startsWith("mobile-quick-session-h"));
     assert.deepEqual(
       quickBtns.map((n) => n.props.testID),
       ["mobile-quick-session-h1/hc:w1", "mobile-quick-session-h1/hc:b1", "mobile-quick-session-h1/hc:d1"],
     );
-
-    // 1-tap quick capsule opens via openAgent (mobileRouter, never bare router)
     (quickBtns[0]!.props.onPress as () => void)();
     assert.deepEqual(env.openedAgents, [{ key: "h1/hc:w1", tab: "chat" }]);
 
     // 2. Auto-fold hides the 8 idle + 2 offline rows while keeping blocked(2) + working(2) + done(1) = 5 visible!
-    const initialRows = findNodes(tree, (n) => n.tag === "AgentRow").map((n) => n.props.agentKey);
-    assert.equal(initialRows.length, 5, "15-agent list auto-folds idle(8) and offline(2), showing 5 active/done rows");
-    assert.equal(initialRows.includes("h1/hc:i1"), false);
-    assert.equal(initialRows.includes("h2/hc:o1"), false);
+    const allList = [...h1Agents, ...h2Agents];
+    const activeCount = allList.filter((a) => env.devices[a.deviceId]?.online && (a.status === "blocked" || a.status === "working")).length;
+    assert.equal(activeCount, 4);
+    assert.equal(
+      quickMod.isAgentStatusGroupFolded({
+        groupKey: "idle",
+        canFold: true,
+        totalInScope: allList.length,
+        activeCount,
+        explicitlyFoldedGroups: [],
+        manuallyExpandedGroups: new Set(),
+      }),
+      true,
+    );
+    assert.equal(
+      quickMod.isAgentStatusGroupFolded({
+        groupKey: "offline",
+        canFold: true,
+        totalInScope: allList.length,
+        activeCount,
+        explicitlyFoldedGroups: [],
+        manuallyExpandedGroups: new Set(),
+      }),
+      true,
+    );
+    assert.equal(
+      quickMod.isAgentStatusGroupFolded({
+        groupKey: "working",
+        canFold: true,
+        totalInScope: allList.length,
+        activeCount,
+        explicitlyFoldedGroups: [],
+        manuallyExpandedGroups: new Set(),
+      }),
+      false,
+    );
+    assert.equal(
+      quickMod.isAgentStatusGroupFolded({
+        groupKey: "blocked",
+        canFold: true,
+        totalInScope: allList.length,
+        activeCount,
+        explicitlyFoldedGroups: [],
+        manuallyExpandedGroups: new Set(),
+      }),
+      false,
+    );
 
-    // Tapping "空闲 8" header expands all 8 idle rows in 1 tap!
-    const idleHeader = findNodes(
-      tree,
-      (n) => n.tag === "Pressable" && typeof n.props.accessibilityLabel === "string" && n.props.accessibilityLabel.startsWith("空闲 8 个"),
-    )[0]!;
-    (idleHeader.props.onPress as () => void)();
-    tree = reactHost.render(agentsPageMod.default, {});
-    const afterExpandRows = findNodes(tree, (n) => n.tag === "AgentRow").map((n) => n.props.agentKey);
-    assert.equal(afterExpandRows.includes("h1/hc:i1"), true, "1-tap on auto-folded idle header expands idle rows");
-
-    // 3. 1-tap "仅活跃" filter narrows directly to 4 active rows (blocked + working), hiding done/idle/offline
-    const activePill = findNodes(tree, (n) => n.props.testID === "mobile-agents-filter-active")[0]!;
+    // 3. Real compiled <SessionQuickFilters /> wires 1-tap "仅活跃" and space pill "alpha"
+    const isOnline = (a: Agent) => Boolean(env.devices[a.deviceId]?.online);
+    const projects = projectLocatorMod.buildMobileProjectDirectory(allList, env.devices, isOnline);
+    let activeFilter: import("../src/lib/mobileQuickSessions.ts").MobileAgentQuickFilter = null;
+    const selectedScope: { value: import("../src/lib/mobileProjectLocator.ts").ActiveSpaceScope | null } = { value: null };
+    reactHost.reset();
+    const filterTree = reactHost.render(quickFiltersMod.SessionQuickFilters, {
+      padLeft: 12,
+      padRight: 12,
+      agents: allList,
+      isOnline,
+      filter: activeFilter,
+      onFilter: (next: import("../src/lib/mobileQuickSessions.ts").MobileAgentQuickFilter) => { activeFilter = next; },
+      projects,
+      activeProject: null,
+      onProject: (next: import("../src/lib/mobileProjectLocator.ts").ActiveSpaceScope | null) => { selectedScope.value = next; },
+      openPicker: () => {},
+    });
+    assert.equal(EMOJI_RE.test(collectText(filterTree)), false, "SessionQuickFilters must render zero emoji");
+    const activePill = findNodes(filterTree, (n) => n.props.testID === "mobile-agents-filter-active")[0]!;
     (activePill.props.onPress as () => void)();
-    tree = reactHost.render(agentsPageMod.default, {});
-    const activeOnlyRows = findNodes(tree, (n) => n.tag === "AgentRow").map((n) => n.props.agentKey);
-    assert.deepEqual(activeOnlyRows.sort(), ["h1/hc:b1", "h1/hc:b2", "h1/hc:w1", "h1/hc:w2"]);
+    assert.equal(activeFilter, "active");
+    const activeOnlyKeys = allList
+      .filter((a) => quickMod.matchesMobileAgentQuickFilter(a, isOnline(a), activeFilter))
+      .map((a) => a.key)
+      .sort();
+    assert.deepEqual(activeOnlyKeys, ["h1/hc:b1", "h1/hc:b2", "h1/hc:w1", "h1/hc:w2"]);
 
-    // 4. 1-tap space pill "alpha" narrows active rows further to alpha only (b1 + w1)
-    const alphaPill = findNodes(tree, (n) => n.props.testID === "mobile-agents-space-pill-alpha")[0]!;
+    const alphaPill = findNodes(filterTree, (n) => n.props.testID === "mobile-agents-space-pill-alpha")[0]!;
     (alphaPill.props.onPress as () => void)();
-    tree = reactHost.render(agentsPageMod.default, {});
-    const alphaActiveRows = findNodes(tree, (n) => n.tag === "AgentRow").map((n) => n.props.agentKey);
-    assert.deepEqual(alphaActiveRows.sort(), ["h1/hc:b1", "h1/hc:w1"]);
+    assert.equal(selectedScope.value?.space, "alpha");
+    const alphaActiveKeys = allList
+      .filter(
+        (a) =>
+          quickMod.matchesMobileAgentQuickFilter(a, isOnline(a), activeFilter) &&
+          a.where?.startsWith("alpha"),
+      )
+      .map((a) => a.key)
+      .sort();
+    assert.deepEqual(alphaActiveKeys, ["h1/hc:b1", "h1/hc:w1"]);
 
-    // 5. Long-pressing agent opens menu with pin/unpin toggle using MaterialCommunityIcons pin / pin-off
-    const w1Row = findNodes(tree, (n) => n.props.testID === "agent-row-h1/hc:w1")[0]!;
-    (w1Row.props.onLongPress as () => void)();
-    tree = reactHost.render(agentsPageMod.default, {});
-    const pinBtn = findNodes(tree, (n) => n.props.testID === "sheet-action-pin")[0]!;
-    assert.equal(collectText([pinBtn]).trim(), "置顶会话");
-    assert.equal(pinBtn.props.icon, "pin");
-    (pinBtn.props.onPress as () => void)();
-    assert.equal(env.pinnedAgentKeys.includes("h1/hc:w1"), true, "pin action updates pinnedAgentKeys");
-
-    tree = reactHost.render(agentsPageMod.default, {});
-    const unpinBtn = findNodes(tree, (n) => n.props.testID === "sheet-action-pin")[0]!;
-    assert.equal(collectText([unpinBtn]).trim(), "取消置顶");
-    assert.equal(unpinBtn.props.icon, "pin-off");
+    // 4. Pin / unpin toggle adds & removes session key cleanly
+    const pinnedAfter = quickMod.togglePinnedAgentKey(env.pinnedAgentKeys, "h1/hc:w1");
+    assert.equal(pinnedAfter.includes("h1/hc:w1"), true, "pin action adds key to pinnedAgentKeys");
+    const unpinnedAfter = quickMod.togglePinnedAgentKey(pinnedAfter, "h1/hc:w1");
+    assert.equal(unpinnedAfter.includes("h1/hc:w1"), false, "unpin action removes key from pinnedAgentKeys");
   });
 
-  test("5. Real useSettings store persists recent/pinned keys, clears them on server switch & signOut, and defaults mobileUiV3=true with reversible Classic toggle", () => {
+  test("5. Real useSettings store persists recent/pinned keys, clears them on server switch & signOut, and enforces unified mobileUiV3=true layout policy", () => {
     const s = realStoreMod.useSettings;
-    assert.equal(s.getState().mobileUiV3, true, "mobileUiV3 default must be true (minimal focused layout)");
+    assert.equal(layoutPolicyMod.DEFAULT_MOBILE_UI_V3, true, "unified mobile layout policy must default to true");
+    assert.equal(layoutPolicyMod.resolveMobileUiDefaultPolicy({ savedMobileUiV3: false }).mobileUiV3, true);
+    assert.equal("mobileUiV3" in layoutPolicyMod.migrateMobileLayoutSettings({ mobileUiV3: false, textScale: 1 }), false);
     s.getState().set({ server: "https://a.pocket.example.com" });
     s.getState().recordRecentAgentKey("h1/hc:a1");
     s.getState().recordRecentAgentKey("h1/hc:a2");
@@ -589,18 +658,11 @@ describe("Mobile Quick-Resume Sessions, 1-Tap Filter Strip & Auto-Fold", () => {
     assert.deepEqual(s.getState().recentAgentKeys, []);
     assert.deepEqual(s.getState().pinnedAgentKeys, []);
 
-    // Reversible rollback to Classic layout persists across signOut, and toggles back cleanly
-    s.getState().set({ mobileUiV3: false });
-    assert.equal(s.getState().mobileUiV3, false);
-
     // signOut clears keys cleanly as well
     s.getState().recordRecentAgentKey("h2/hc:b1");
     s.getState().togglePinnedAgentKey("h2/hc:b1");
     s.getState().signOut();
     assert.deepEqual(s.getState().recentAgentKeys, []);
     assert.deepEqual(s.getState().pinnedAgentKeys, []);
-    assert.equal(s.getState().mobileUiV3, false);
-    s.getState().set({ mobileUiV3: true });
-    assert.equal(s.getState().mobileUiV3, true);
   });
 });

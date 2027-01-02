@@ -642,9 +642,9 @@ test("real browser H5 (390x844): staged handoff keeps shell & quick-strip statio
     })()`);
     for (const theme of ["light", "dark"] as const) {
       await page.evalJson(`document.documentElement.dataset.theme = "${theme}"`);
-      await page.waitFor(`Boolean(document.querySelector('[data-testid="experimental-web-assistant-strip"]'))`);
+      await page.waitFor(`Boolean(document.querySelector('[data-testid="exp-web-assistant-switcher"]'))`);
       const stripBefore = await page.evalJson(`(() => {
-        const r = document.querySelector('[data-testid="experimental-web-assistant-strip"]').getBoundingClientRect();
+        const r = document.querySelector('.mp-exp-asst-row').getBoundingClientRect();
         return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) };
       })()`);
       await page.evalJson(`(() => {
@@ -658,9 +658,10 @@ test("real browser H5 (390x844): staged handoff keeps shell & quick-strip statio
         window.__h5Obs = obs;
       })()`);
 
-      const tap = async (id: string) => {
+      const tapExpr = async (expr: string) => {
+        await page.evalJson("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
         const pt = await page.evalJson(`(() => {
-          const el = document.querySelector('[data-testid="${id}"]');
+          const el = ${expr};
           const r = el.getBoundingClientRect();
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         })()`);
@@ -669,12 +670,27 @@ test("real browser H5 (390x844): staged handoff keeps shell & quick-strip statio
         }
       };
 
-      await tap("exp-web-quick-switch-h5-b1");
-      await page.waitFor(`document.querySelector('[data-testid="exp-web-quick-switch-h5-b1"]')?.getAttribute("aria-current") === "page" && !document.querySelector('[data-testid="experimental-assistant-hub-web"]')?.hasAttribute("data-handoff-phase")`);
+      const switchToBot = async (name: string) => {
+        await page.waitFor(`!document.querySelector('[role="dialog"]')`);
+        await tapExpr(`document.querySelector('[data-testid="exp-web-assistant-switcher"]')`);
+        await page.waitFor(`Boolean([...document.querySelectorAll('[role="dialog"] .mp-exp-modal-item')].find(el => el.textContent?.includes(${JSON.stringify(name)})))`);
+        await tapExpr(`[...document.querySelectorAll('[role="dialog"] .mp-exp-modal-item')].find(el => el.textContent?.includes(${JSON.stringify(name)}))`);
+        await page.waitFor(`!document.querySelector('[role="dialog"]')`);
+      };
+      const switchToMain = async () => {
+        await page.waitFor(`!document.querySelector('[role="dialog"]')`);
+        await tapExpr(`document.querySelector('[data-testid="exp-web-assistant-switcher"]')`);
+        await page.waitFor(`Boolean([...document.querySelectorAll('[role="dialog"] button')].find(el => el.textContent?.includes('切回主对话') || el.textContent?.includes('当前对话')))`);
+        await tapExpr(`[...document.querySelectorAll('[role="dialog"] button')].find(el => el.textContent?.includes('切回主对话') || el.textContent?.includes('当前对话'))`);
+        await page.waitFor(`!document.querySelector('[role="dialog"]')`);
+      };
+
+      await switchToBot("测试");
+      await page.waitFor(`Boolean(document.querySelector('[data-testid="exp-web-assistant-switcher"]')?.textContent?.includes('测试')) && !document.querySelector('[data-testid="experimental-assistant-hub-web"]')?.hasAttribute("data-handoff-phase")`);
       const phases = await page.evalJson(`(() => { window.__h5Obs?.disconnect(); return window.__h5Phases; })()`);
       assert.ok(phases.includes("exiting") && phases.includes("entering"), `${theme}: H5 handoff must traverse exiting -> entering, got ${JSON.stringify(phases)}`);
 
-      // Re-tapping already-active h5-b1 must NOT trigger any exiting/entering flash!
+      // Re-selecting already-active specialist must NOT trigger any exiting/entering flash!
       await page.evalJson(`(() => {
         window.__h5NoopPhases = [];
         const root = document.querySelector('[data-testid="experimental-assistant-hub-web"]');
@@ -685,18 +701,18 @@ test("real browser H5 (390x844): staged handoff keeps shell & quick-strip statio
         obs.observe(root, { attributes: true, attributeFilter: ['data-handoff-phase'] });
         window.__h5NoopObs = obs;
       })()`);
-      await tap("exp-web-quick-switch-h5-b1");
+      await switchToBot("测试");
       await new Promise((r) => setTimeout(r, 160));
       const sameBotPhases = await page.evalJson(`(() => { window.__h5NoopObs?.disconnect(); return window.__h5NoopPhases; })()`);
       assert.deepEqual(sameBotPhases, [], `${theme}: re-tapping active H5 specialist must trigger zero handoff flash`);
 
-      // Rapid tap h5-b2 -> main settles cleanly on main with 0px quick-strip drift
-      await tap("exp-web-quick-switch-h5-b2");
-      await new Promise((r) => setTimeout(r, 25));
-      await tap("exp-web-quick-switch-main");
-      await page.waitFor(`document.querySelector('[data-testid="exp-web-quick-switch-main"]')?.getAttribute("aria-current") === "page" && !document.querySelector('[data-testid="experimental-assistant-hub-web"]')?.hasAttribute("data-handoff-phase")`);
+      // Switch to h5-b2 then back to main settles cleanly on main with 0px header bar drift
+      await switchToBot("设计");
+      await page.waitFor(`Boolean(document.querySelector('[data-testid="exp-web-assistant-switcher"]')?.textContent?.includes('设计')) && !document.querySelector('[data-testid="experimental-assistant-hub-web"]')?.hasAttribute("data-handoff-phase")`);
+      await switchToMain();
+      await page.waitFor(`!document.querySelector('[data-testid="exp-web-assistant-switcher"]')?.textContent?.includes('设计') && !document.querySelector('[data-testid="experimental-assistant-hub-web"]')?.hasAttribute("data-handoff-phase")`);
 
-      // Re-tapping already-active main pill must also trigger zero handoff flash
+      // Re-selecting already-active main must also trigger zero handoff flash
       await page.evalJson(`(() => {
         window.__h5NoopMainPhases = [];
         const root = document.querySelector('[data-testid="experimental-assistant-hub-web"]');
@@ -707,16 +723,16 @@ test("real browser H5 (390x844): staged handoff keeps shell & quick-strip statio
         obs.observe(root, { attributes: true, attributeFilter: ['data-handoff-phase'] });
         window.__h5NoopMainObs = obs;
       })()`);
-      await tap("exp-web-quick-switch-main");
+      await switchToMain();
       await new Promise((r) => setTimeout(r, 160));
       const sameMainPhases = await page.evalJson(`(() => { window.__h5NoopMainObs?.disconnect(); return window.__h5NoopMainPhases; })()`);
-      assert.deepEqual(sameMainPhases, [], `${theme}: re-tapping active H5 main pill must trigger zero handoff flash`);
+      assert.deepEqual(sameMainPhases, [], `${theme}: re-tapping active H5 main must trigger zero handoff flash`);
 
       const stripAfter = await page.evalJson(`(() => {
-        const r = document.querySelector('[data-testid="experimental-web-assistant-strip"]').getBoundingClientRect();
+        const r = document.querySelector('.mp-exp-asst-row').getBoundingClientRect();
         return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) };
       })()`);
-      assert.deepEqual(stripAfter, stripBefore, `${theme}: H5 quick strip must stay 0px stationary`);
+      assert.deepEqual(stripAfter, stripBefore, `${theme}: H5 header bar must stay 0px stationary`);
     }
     assert.deepEqual(page.pageErrors, []);
     assert.deepEqual(page.consoleErrors, []);

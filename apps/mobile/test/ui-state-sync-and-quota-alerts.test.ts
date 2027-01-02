@@ -215,6 +215,7 @@ describe("Mobile Cross-Device UI State Sync & Quota Alert Ack", () => {
     const quotasModal = readMobileText("src/components/MobileQuotasModal.tsx");
     const tabsLayout = readMobileText("src/app/(tabs)/_layout.tsx");
     const settingsScreen = readMobileText("src/app/(tabs)/settings.tsx");
+    const expSettings = readMobileText("src/components/experimental/ExperimentalSettingsScreen.tsx");
     const relaySrc = readMobileText("src/lib/relay.ts");
 
     assert.match(agentDetail, /resolveMobileAgentSurfaceMode/);
@@ -222,7 +223,9 @@ describe("Mobile Cross-Device UI State Sync & Quota Alert Ack", () => {
     assert.match(agentDetail, /recordMobileFocusPosition/);
     assert.match(quotasModal, /acknowledgeMobileQuotaAlerts/);
     assert.match(tabsLayout, /pendingRemoteFocus/);
-    assert.match(settingsScreen, /filterEligibleQuotaAlerts/);
+    assert.match(settingsScreen, /ExperimentalSettingsScreen/);
+    assert.match(expSettings, /recordMobileAgentViewMode/);
+    assert.match(expSettings, /MobileQuotasModal/);
     assert.match(relaySrc, /case "ui_state":/);
   });
 });

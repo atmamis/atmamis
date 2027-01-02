@@ -661,7 +661,6 @@ test("B-MTH-04: all mobile status and space renderers pass active Palette (p), n
     "apps/mobile/src/components/ui.tsx",
     "apps/mobile/src/components/chat.tsx",
     "apps/mobile/src/components/subagents.tsx",
-    "apps/mobile/src/app/(tabs)/agents.tsx",
     "apps/mobile/src/app/agent/[key].tsx",
   ];
   const allUiFiles = [
@@ -766,10 +765,14 @@ test("B-MTH-05: theme-aware runColors(r, theme?), TermScreen, and detail.tsx ter
   }
 });
 
-test("B-MTH-06: settings.tsx ThemeTile appearance preview derives colors from active theme pack / Palette", () => {
+test("B-MTH-06: ExperimentalSettingsScreen theme selector derives colors from active theme pack / Palette with zero legacy pink hexes", () => {
   const settingsCode = stripJsCommentsPreserveStrings(
     readFileSync(pathMod.join(REPO_ROOT, "apps/mobile/src/app/(tabs)/settings.tsx"), "utf8"),
   );
+  const expSettingsCode = stripJsCommentsPreserveStrings(
+    readFileSync(pathMod.join(REPO_ROOT, "apps/mobile/src/components/experimental/ExperimentalSettingsScreen.tsx"), "utf8"),
+  );
+  assert.ok(settingsCode.includes("ExperimentalSettingsScreen"));
 
   for (const forbidden of [
     "#FFF6F9",
@@ -782,21 +785,18 @@ test("B-MTH-06: settings.tsx ThemeTile appearance preview derives colors from ac
     "#C9B6F7",
   ]) {
     assert.equal(
-      settingsCode.toLowerCase().includes(forbidden.toLowerCase()),
+      expSettingsCode.toLowerCase().includes(forbidden.toLowerCase()),
       false,
-      `settings.tsx must not hardcode ${forbidden}`,
+      `ExperimentalSettingsScreen.tsx must not hardcode ${forbidden}`,
     );
   }
 
-  const tileIdx = settingsCode.indexOf("function ThemeTile");
-  assert.ok(tileIdx >= 0);
-  const choiceIdx = settingsCode.indexOf("function ThemeChoice");
-  const pickerIdx = settingsCode.indexOf("function ColorThemePickerRow");
-  const appearanceSrc = `${choiceIdx >= 0 && pickerIdx > choiceIdx ? settingsCode.slice(choiceIdx, pickerIdx) : ""}\n${settingsCode.slice(tileIdx)}`;
   assert.ok(
-    /(?:getActiveMobileThemePack|makePalette|activePack|preview\.light|preview\.dark|pack\.preview)/.test(
-      appearanceSrc,
-    ),
-    "settings.tsx ThemeChoice / ThemeTile must derive preview tiles dynamically from active theme pack / makePalette",
+    /(?:useTheme|allThemes|PHONE_PRESETS|setActiveTheme)/.test(expSettingsCode),
+    "ExperimentalSettingsScreen.tsx must derive theme presets dynamically from active theme provider",
+  );
+  assert.ok(
+    /p\.accentContainer/.test(expSettingsCode) && /p\.surface2/.test(expSettingsCode),
+    "ExperimentalSettingsScreen.tsx theme rows must use active Palette tokens",
   );
 });

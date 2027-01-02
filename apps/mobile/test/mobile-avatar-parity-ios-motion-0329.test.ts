@@ -570,17 +570,14 @@ describe("0329-3: Mobile assistant.ts busy continuity across WS/POST reconcile &
 // ---------------------------------------------------------------------------
 
 describe("0329-4: Pure centered top avatar, minimal picker chrome & cobalt/emerald status clarity", () => {
-  test("AssistantHeaderCompanion renders ONLY centered living avatar (size 46, pauseWhenIdle={false}) with zero right-side text column", () => {
+  test("Assistant screen wires MobileLivingCompanion inside ExperimentalAssistantHub without verbose status bloat", () => {
     const indexSrc = stripComments(readMobileText("src/app/(tabs)/index.tsx"));
-    const headerStart = indexSrc.indexOf("const AssistantHeaderCompanion = memo(");
-    const headerEnd = indexSrc.indexOf("const AssistantChatBody = memo(");
-    assert.ok(headerStart > 0 && headerEnd > headerStart);
-    const headerBody = indexSrc.slice(headerStart, headerEnd);
+    const hubSrc = stripComments(readMobileText("src/components/experimental/ExperimentalAssistantHub.tsx"));
 
-    assert.match(headerBody, /<MobileLivingCompanion[\s\S]*pauseWhenIdle=\{false\}[\s\S]*size=\{46\}/);
-    assert.equal(headerBody.includes("<Text"), false, "AssistantHeaderCompanion must NOT render right-side title/mood/status text beside the centered avatar");
-    assert.equal(headerBody.includes("chevron-down"), false, "AssistantHeaderCompanion must NOT render chevron-down beside the centered avatar");
-    assert.match(indexSrc, /!online\s*\?\s*\(/, "Offline status must render as an unobtrusive inline notice below the header");
+    assert.match(indexSrc, /<MobileLivingCompanion\b[^>]*mood=\{currentMood\}/);
+    assert.match(indexSrc, /<MobileLivingCompanion\b[^>]*pauseWhenIdle=\{false\}/);
+    assert.match(indexSrc, /<ExperimentalAssistantHub\b/);
+    assert.match(hubSrc, /renderCompanion\(/);
   });
 
   test("MobileLivingCompanion wires iOS PocketAnimatedImageView, native living halo, and strips verbose subtitle from CompanionPickerSheet", () => {

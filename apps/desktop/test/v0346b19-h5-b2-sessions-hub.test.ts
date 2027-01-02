@@ -194,12 +194,11 @@ describe("B2 H5 ExperimentalSessionsHubWeb: scope trigger, collapsible collab pa
       assert.match(globalHtml, /data-testid="mp-exp-scope-trigger"[^>]*aria-expanded="false"[^>]*aria-controls="mp-exp-scope-panel"[^>]*aria-label="全部电脑，切换电脑"/);
       assert.match(globalHtml, /data-testid="mp-exp-scope-panel"[^>]*hidden=""[^>]*inert=""/);
 
-      // Collapsible panel contains real host options + lower-half collaboration group
+      // Collapsible panel contains real host options + project locator (bot roster moved cleanly to Assistant tab)
+      assert.match(globalHtml, /选择电脑范围/);
       assert.match(globalHtml, /data-testid="mp-exp-scope-all"[\s\S]*?全部电脑/);
       assert.match(globalHtml, /data-testid="mp-exp-scope-host-h1"[\s\S]*?MacBook Studio/);
       assert.match(globalHtml, /data-testid="mp-exp-scope-host-h2"[\s\S]*?Linux Server/);
-      assert.match(globalHtml, /协作助理与房间/);
-      assert.match(globalHtml, /data-testid="mp-exp-bot-strip"[\s\S]*?产品经理[\s\S]*?发版评审室/);
 
       // Global tail heading stays 空闲与全部 · 2; cross-host pending rows carry explicit host attribution
       assert.match(globalHtml, /data-testid="mp-exp-tail-sec-head"><span>空闲与全部 · 2</);

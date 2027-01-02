@@ -128,7 +128,12 @@ const restoreSettings = () => import("../../mobile/src/lib/restoreSettings.ts");
 
 test("both settings surfaces use the same host policy and accessible controls", () => {
   const desktop = source("views/settings/FramePanes.tsx");
-  const mobile = readFileSync(new URL("../../mobile/src/app/(tabs)/settings.tsx", import.meta.url), "utf8");
+  const mobileRoute = readFileSync(new URL("../../mobile/src/app/(tabs)/settings.tsx", import.meta.url), "utf8");
+  const mobile = readFileSync(
+    new URL("../../mobile/src/components/experimental/ExperimentalSettingsScreen.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(mobileRoute, /ExperimentalSettingsScreen/);
   for (const code of [desktop, mobile]) {
     assert.match(code, /createRestoreSettings/);
     assert.match(code, /autoContinueOnRestart/);
@@ -139,7 +144,7 @@ test("both settings surfaces use the same host policy and accessible controls", 
   assert.match(desktop, /<PocketSelect/);
   assert.match(mobile, /<PocketSheet/);
   assert.match(mobile, /<Toggle/);
-  assert.match(mobile, /picker\?\.client === client/);
+  assert.match(mobile, /client\.selectMode\(/);
   assert.doesNotMatch(mobile, /useEffect\(\(\) => \{\s*setSheet\(null\)/);
 });
 

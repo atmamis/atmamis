@@ -723,7 +723,14 @@ describe("Wave 2 Module #2: Inline Natural Prose + Semantic Status Dots + Clicka
     assert.match(mobileNoticeSrc, /notice\.taskId/, "P1-5 Mobile: taskId anchor fallback must exist");
     assert.match(mobileNoticeSrc, /isMobileActionExecutable/, "P1-5 Mobile: guard against dead un-handled action buttons");
     assert.match(mobileTabSrc, /<MobileInlineExtras/, "P1-5 Mobile: (tabs)/index.tsx must mount MobileInlineExtras");
-    assert.match(mobileTabSrc, /onOpenTask=\{\(\) => setSegment\("routines"\)\}/, "P1-5 Mobile: open_task wired to routines segment");
+    assert.match(
+      mobileTabSrc,
+      /onOpenTask=\{(?:\(\)\s*=>\s*setSegment\("routines"\)|handleOpenTask)\}/,
+      "P1-5 Mobile: open_task wired to routines/reminders handler",
+    );
+    if (/onOpenTask=\{handleOpenTask\}/.test(mobileTabSrc)) {
+      assert.match(mobileTabSrc, /const handleOpenTask\s*=\s*useCallback\(\(\)\s*=>\s*setShowReminders\(true\)/);
+    }
   });
 
   test("Real Headless Chrome (Light + Dark × Wide 1280px + Narrow 430px): inline prose, semantic dots, clickable anchors, fold & Ack-Stop", async (t) => {

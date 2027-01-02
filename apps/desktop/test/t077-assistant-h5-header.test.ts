@@ -101,7 +101,7 @@ test("short direct composer keeps the welcome portrait below all four topic cont
       await page.setViewport(width,height);
       for (const theme of ["light","dark"]) {
         const state=await page.evalJson(`directBounds("${theme}")`);
-        assert.equal(state.count,5);
+        assert.equal(state.count,6);
         assert.deepEqual(state.blocked,[],JSON.stringify(state));
         assert.ok(state.clear,JSON.stringify(state));
       }

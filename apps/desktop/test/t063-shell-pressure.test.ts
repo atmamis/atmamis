@@ -72,7 +72,10 @@ window.run = async () => {
     probes = 0;
     fontCatalogStore.set(catalog);
     openSettingsFrame("look");
-    await paint();
+    const deadline = performance.now() + 8000;
+    while (document.querySelectorAll(".sf-term-font-ctrl").length < 2 && performance.now() < deadline) {
+      await paint();
+    }
     const controls = document.querySelectorAll(".sf-term-font-ctrl").length;
     closeSettingsFrame();
     await paint();

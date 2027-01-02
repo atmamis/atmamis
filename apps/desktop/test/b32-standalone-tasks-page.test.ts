@@ -1069,7 +1069,7 @@ describe("B32 Standalone Top-Level Tasks Page — Real Headless Chromium E2E (Li
         });
         await page.setViewport(390, 844);
         await page.evalJson("window.run()");
-        await page.waitFor(`Boolean(document.querySelector('[data-testid="mp-tab-tasks"]'))`);
+        await page.waitFor(`Boolean(document.querySelector('[data-tour="mp-tab-assistant"]'))`);
 
         for (const theme of ["light", "dark"] as const) {
           await page.evalJson(`window.__h5.setup(${JSON.stringify(theme)})`);
@@ -1110,9 +1110,10 @@ describe("B32 Standalone Top-Level Tasks Page — Real Headless Chromium E2E (Li
           await page.evalJson(`document.querySelector('[data-testid="mobile-tasks-back-btn"]')?.click()`);
           await page.waitFor(`window.__h5.readSyncAudit().curTab === "settings"`);
 
-          // Now tap top-level 「任务」 tab directly from Agents (0 clipping / 0 occlusion)
-          await page.evalJson(`document.querySelector('[data-tour="mp-tab-agents"]')?.click()`);
-          await page.evalJson(`document.querySelector('[data-testid="mp-tab-tasks"]')?.click()`);
+          // Now tap Assistant tab -> 1-tap Tasks entry (0 clipping / 0 occlusion)
+          await page.evalJson(`document.querySelector('[data-tour="mp-tab-assistant"]')?.click()`);
+          await page.waitFor(`Boolean(document.querySelector('[data-testid="experimental-web-tasks-btn"]'))`);
+          await page.evalJson(`document.querySelector('[data-testid="experimental-web-tasks-btn"]')?.click()`);
           await page.waitFor(`Boolean(document.querySelector('[data-testid="mobile-task-row-h5-task-1"]'))`);
           await page.evalJson("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
 
@@ -1123,15 +1124,15 @@ describe("B32 Standalone Top-Level Tasks Page — Real Headless Chromium E2E (Li
             occluded: boolean;
             desktopTabCount: number;
           }>(`(() => {
-            const btn = document.querySelector('[data-testid="mp-tab-tasks"]');
+            const backBtn = document.querySelector('[data-testid="mobile-tasks-back-btn"]');
             const row = document.querySelector('[data-testid="mobile-task-row-h5-task-1"]');
-            const br = btn?.getBoundingClientRect();
+            const br = backBtn?.getBoundingClientRect();
             const rr = row?.getBoundingClientRect();
             const hitBtn = br ? document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2) : null;
             const clipped = !br || !rr || br.left < -0.5 || br.right > window.innerWidth + 0.5 || rr.right > window.innerWidth + 0.5;
-            const occluded = !hitBtn || (hitBtn !== btn && !btn.contains(hitBtn));
+            const occluded = !hitBtn || (hitBtn !== backBtn && !backBtn.contains(hitBtn));
             return {
-              activeTasksTab: btn?.getAttribute("aria-current") === "page",
+              activeTasksTab: Boolean(document.querySelector('[data-testid="mobile-tasks-pane"]')),
               rowVisible: Boolean(rr && rr.height > 20),
               clipped,
               occluded,

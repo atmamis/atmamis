@@ -312,10 +312,10 @@ test("0328-SOURCE-4: Structural & anti-regression guards across agent/[key].tsx,
   assert.match(kbStateSrc, /shouldIgnoreForeignKeyboardEvent/, "useKeyboardState must ignore foreign iOS keyboard events");
 
   // 2. Agent Detail header & SubDetail: zero green dots / mint pills
+  const chromeSrc = readMobile("../src/components/experimental/ExperimentalSessionChrome.tsx");
   assert.equal(/statusColors\(["']working["']/.test(agentKeySrc), false, "agent/[key].tsx must not render mint-green statusColors('working')");
-  const deviceLineMatch = agentKeySrc.match(/function DeviceLine[\s\S]*?\n\}/);
-  assert.ok(deviceLineMatch, "DeviceLine component expected");
-  assert.equal(/borderRadius:\s*4/.test(deviceLineMatch[0]), false, "DeviceLine must not render a distracting status dot beside host name");
+  assert.equal(/statusColors\(["']working["']/.test(chromeSrc), false, "ExperimentalSessionChrome.tsx must not render mint-green statusColors('working')");
+  assert.match(agentKeySrc, /ExperimentalSessionChrome/);
 
   // 3. detail.tsx: zero mint green quota pills, zero cyan sky progress bars, swipe-down PocketSheet usage card, zero-clipping composer row
   assert.equal(/statusColors\(["']working["']/.test(detailSrc), false, "detail.tsx must not use mint-green statusColors('working') for quota/pace pills");

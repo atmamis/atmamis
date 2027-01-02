@@ -258,10 +258,10 @@ test("Mobile PluginsScreen places Assistant SDK & Shared Capability plugins at t
 
   // 0. Sleek unified rounded search bar sits at top ABOVE category bar with integrated magnify icon
   const searchIdx = html.indexOf('data-testid="mobile-marketplace-search"');
-  const segIdx = html.indexOf('data-segmented="1"');
+  const tabBarIdx = html.indexOf('data-testid="mobile-marketplace-tab-bar"');
   assert.ok(searchIdx > 0, "Mobile marketplace must render sleek rounded mobile-marketplace-search container");
-  assert.ok(segIdx > searchIdx, "Sleek search bar must sit cleanly above the category segmented control");
-  const searchSlice = html.slice(searchIdx, segIdx);
+  assert.ok(tabBarIdx > searchIdx, "Sleek search bar must sit cleanly above the wrapped MobileMarketTabBar");
+  const searchSlice = html.slice(searchIdx, tabBarIdx);
   assert.ok(searchSlice.includes('data-icon="magnify"'), "Search bar must integrate leading search icon inside container");
 
   // 1. Audience filter bar uses minimal borderless underline text tabs (ZERO oval pill borders!)

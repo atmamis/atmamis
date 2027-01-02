@@ -366,13 +366,14 @@ test("Runtime social platform search filter & section visibility hide empty soci
   assert.equal(mobileAssistant.shouldShowMobileSocialSection("themes", 5), false);
 });
 
-test("Real React render of <PluginsScreen />: renders horizontal 6-tab bar, all 5 IM platforms, anti-fake-green live pills, and brand-clean output", () => {
-  // 1. Default empty connectors render on "all" tab -> 6 tabs inside horizontal ScrollView + all 5 IM rows with "扫码接入"
+test("Real React render of <PluginsScreen />: renders wrapped 6-tab MobileMarketTabBar, all 5 IM platforms, anti-fake-green live pills, and brand-clean output", () => {
+  // 1. Default empty connectors render on "all" tab -> all 6 market tabs + all 5 IM rows with "扫码接入"
   (globalThis as Record<string, unknown>).__hpMobileSocialRouteParams = { tab: "all" };
   (globalThis as Record<string, unknown>).__hpMobileSocialMockConfig = { rev: 1, connectors: [] };
   const emptyHtml = renderToStaticMarkup(React.createElement(PluginsScreen));
-  assert.match(emptyHtml, /data-rn="ScrollView"[^>]*data-horizontal="true"/, "6-tab bar must render inside a horizontal ScrollView");
-  assert.match(emptyHtml, /data-ui="PocketSegmented"[^>]*data-count="6"/, "PocketSegmented must render all 6 market tabs");
+  for (const tabLabel of ["全部", "连接", "主题", "插件", "已安装", "扩展源"]) {
+    assert.ok(emptyHtml.includes(`>${tabLabel}<`), `MobileMarketTabBar must render ${tabLabel} tab`);
+  }
   assert.match(emptyHtml, /data-ui="SectionHeader">连接</);
   for (const label of ["微信", "飞书 / Lark", "QQ", "企业微信", "钉钉"]) {
     assert.ok(emptyHtml.includes(`data-title="${label}"`), `rendered PluginsScreen must include ${label} row`);

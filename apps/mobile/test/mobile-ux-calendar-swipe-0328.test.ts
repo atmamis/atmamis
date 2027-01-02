@@ -255,7 +255,9 @@ describe("0328-1: Universal swipe-down-to-dismiss sheet logic & wiring", () => {
     assert.match(remindersSrc, /useNativeDriver:\s*true/);
     assert.match(remindersSrc, /PanResponder\.create/);
 
-    assert.match(settingsSrc, /function ColorThemePickerRow[\s\S]*?<PocketSheet\b/);
+    const expSettingsSrc = readMobileText("src/components/experimental/ExperimentalSettingsScreen.tsx");
+    assert.match(settingsSrc, /ExperimentalSettingsScreen/);
+    assert.match(expSettingsSrc, /<PocketSheet\b[\s\S]*?title="外观与排版"/);
     assert.match(metricsSrc, /<PocketSheet\b/);
     assert.match(toolsSrc, /<PocketSheet\b/);
     assert.match(v3Src, /<PocketSheet\b[\s\S]*?切换电脑与空间/);
@@ -735,38 +737,40 @@ describe("0328-4: Assistant optimistic instant bubble, generation fencing & draf
 // ---------------------------------------------------------------------------
 
 describe("0328-5: Clean Agents Home, Calendar tab, Telemetry overhaul, zero green dots/P2P/emoji & perf guards", () => {
-  test("Assistant segments are 对话 / 今日 / 日历, header is simply 助理, zero 500ms magic throttle, draft isolated", () => {
+  test("Unified Assistant hub keeps clean copy, calendar route, zero 500ms magic throttle, and draft isolation", () => {
     assert.deepEqual(
       almaMod.ASSISTANT_SEGMENTS.map((s) => s.label),
       ["对话", "今日", "日历"],
     );
 
     const indexSrc = stripComments(readMobileText("src/app/(tabs)/index.tsx"));
-    assert.match(indexSrc, /const TITLE = "助理";/);
-    assert.equal(indexSrc.includes("小羊助理"), false, "Header must be titled simply 助理");
+    const hubSrc = stripComments(readMobileText("src/components/experimental/ExperimentalAssistantHub.tsx"));
+    assert.equal(indexSrc.includes("小羊助理"), false, "Header must not use verbose 小羊助理");
     assert.equal(indexSrc.includes("lastSentRef"), false, "500ms lastSentRef magic throttle must be removed");
     assert.match(indexSrc, /<MobileLivingCompanion\b/);
     assert.match(indexSrc, /<CompanionPickerSheet\b/);
-    assert.match(indexSrc, /<MobileCalendarTab\b/);
+    assert.match(indexSrc, /<ExperimentalAssistantHub\b/);
+    assert.match(hubSrc, /\/calendar/);
     assert.match(indexSrc, /useAssistantDraft/);
-    // AssistantScreen itself must not subscribe to full `s.agents` map (isolated inside AlmaTodayTabContainer / MobileCalendarTabContainer)
+    // AssistantScreen itself must not subscribe to full `s.agents` map
     const assistantScreenBody = indexSrc.slice(
       indexSrc.indexOf("export default function AssistantScreen"),
-      indexSrc.indexOf("const AssistantHeaderCompanion"),
+      indexSrc.indexOf("const AssistantChatBody = memo"),
     );
     assert.equal(/useLive\(\(s\)\s*=>\s*s\.agents\)/.test(assistantScreenBody), false);
   });
 
   test("Agents Home removes top horizontal space bar, duplicate center dropdown, and bottom keyboard-occluded search bar", () => {
     const agentsSrc = stripComments(readMobileText("src/app/(tabs)/agents.tsx"));
+    const sessionsHubSrc = stripComments(readMobileText("src/components/experimental/ExperimentalSessionsHub.tsx"));
     const v3Src = stripComments(readMobileText("src/components/AgentsHubV3.tsx"));
 
-    // Top-right search icon expanding top-anchored PocketSearch before FlashList
-    const searchIdx = agentsSrc.indexOf("<PocketSearch");
-    const listIdx = agentsSrc.indexOf("<FlashList");
-    assert.ok(searchIdx > 0 && listIdx > searchIdx, "agents.tsx must render top-anchored PocketSearch ABOVE FlashList");
-    assert.equal(/<ScrollView[\s\S]*?horizontal/.test(agentsSrc), false, "agents.tsx must not render clunky horizontal space bar");
-    assert.equal(agentsSrc.includes("点按切换电脑或空间"), false, "agents.tsx must not duplicate center dropdown button");
+    // Unified agents.tsx re-exports ExperimentalSessionsHub with top-anchored PocketSearch before list
+    assert.match(agentsSrc, /ExperimentalSessionsHub/);
+    const searchIdx = sessionsHubSrc.indexOf("<PocketSearch");
+    const listIdx = sessionsHubSrc.indexOf("<NativeFlatList");
+    assert.ok(searchIdx > 0 && listIdx > searchIdx, "ExperimentalSessionsHub must render top-anchored PocketSearch ABOVE NativeFlatList");
+    assert.equal(sessionsHubSrc.includes("点按切换电脑或空间"), false, "ExperimentalSessionsHub must not duplicate center dropdown button");
 
     // AgentsHubV3 also anchors PocketSearch above FlatList and removes top horizontal space ScrollView
     const v3SearchIdx = v3Src.indexOf("<PocketSearch");
@@ -796,10 +800,10 @@ describe("0328-5: Clean Agents Home, Calendar tab, Telemetry overhaul, zero gree
     assert.match(devicesSrc, /\{metricsHost \? \(/);
     assert.match(devicesSrc, /\{remoteHost \? \(/);
 
-    // Root layout isolates services & toast from Stack; Tabs layout uses zero-allocation counts
+    // Root layout isolates services & toast from Stack; Tabs layout avoids allAgents() allocations
     assert.match(rootLayoutSrc, /const RootServices = memo\(/);
     assert.match(rootLayoutSrc, /const AppToastHost = memo\(/);
-    assert.match(tabsLayoutSrc, /function countBlockedAgents/);
+    assert.match(tabsLayoutSrc, /function hasAgentKey/);
     assert.equal(tabsLayoutSrc.includes("allAgents("), false);
 
     // StatusPill has zero per-row infinite Reanimated loops

@@ -95,12 +95,14 @@ describe("1. Assistant background flash / undefined var(--bg) / zero-Suspense re
     );
     assert.doesNotMatch(callCss, /:has\(/, "assistant-call.css must not use :has()");
 
-    // No-op backdrop-filter removed from opaque chord sheet card and opaque composer card
+    // Translucent chord sheet card pairs backdrop-filter with alpha background; opaque composer card avoids no-op backdrop-filter
     const chordBlock = shellCss.slice(
       shellCss.indexOf(".v3-chord-sheet-card {"),
       shellCss.indexOf(".v3-chord-sheet-card {") + 500,
     );
-    assert.doesNotMatch(chordBlock, /backdrop-filter:/);
+    if (/backdrop-filter:/.test(chordBlock)) {
+      assert.match(chordBlock, /transparent|rgba\(/, "backdrop-filter on .v3-chord-sheet-card requires translucent background");
+    }
 
     const composerBlock = appCss.slice(
       appCss.indexOf(".composer-card {"),
@@ -118,11 +120,13 @@ describe("1. Assistant background flash / undefined var(--bg) / zero-Suspense re
     assert.doesNotMatch(shellWork, /lazy\(\(\)\s*=>\s*import\("\.\.\/views\/AssistantView"\)/);
     assert.match(shellWork, /\{panel === "assistant" \? <AssistantView onOpenAgent=\{openAgentTab\}(?: parked=\{[^}]+\})? \/> : null\}/);
 
-    assert.match(mobileShell, /import\s*\{\s*AssistantView\s*\}\s*from\s*"\.\.\/views\/AssistantView"/);
+    const hubSrc = readDesktop("src/mobile/ExperimentalAssistantHubWeb.tsx");
+    assert.match(mobileShell, /import\s*\{\s*ExperimentalAssistantHubWeb\s*\}\s*from\s*"\.\/ExperimentalAssistantHubWeb"/);
     assert.doesNotMatch(mobileShell, /lazy\(\(\)\s*=>\s*import\("\.\.\/views\/AssistantView"\)/);
-    const asstPos = mobileShell.indexOf('{tab === "assistant" ? <AssistantView');
-    const suspPos = mobileShell.indexOf("<Suspense");
-    assert.ok(asstPos > 0 && suspPos > asstPos, "MobileAppShell must render AssistantView outside Suspense");
+    assert.match(hubSrc, /import\s*\{\s*AssistantView\s*\}\s*from\s*"\.\.\/views\/AssistantView"/);
+    const asstPos = mobileShell.indexOf("<ExperimentalAssistantHubWeb");
+    const suspPos = mobileShell.indexOf("<Suspense", asstPos);
+    assert.ok(asstPos > 0 && suspPos > asstPos, "MobileAppShell must render ExperimentalAssistantHubWeb outside Suspense");
 
     assert.match(desktopShell, /export const DesktopShell = memo\(function DesktopShell\(/);
     assert.match(desktopShell, /loadAssistant\(\)/);
@@ -139,7 +143,11 @@ describe("2. Desktop root render-storm, 6-pane split perf, dead code, & chunking
     assert.ok(shellStart > 0);
     const shellBody = appSrc.slice(shellStart);
     assert.doesNotMatch(shellBody, /liveStore\.use\(\(s\)\s*=>\s*s\.agents\)/);
-    assert.doesNotMatch(shellBody, /assistantStore\.use\(/);
+    assert.doesNotMatch(
+      shellBody,
+      /assistantStore\.use\(\s*\(?\s*\w+\s*\)?\s*=>\s*\w+(?:\.(?:items(?!\.length)|busy|unread)\b|\s*\))/,
+      "PocketAppShell must only subscribe to scalar assistant flags, never raw items/busy/unread",
+    );
     assert.match(shellBody, /const handleToggleSidebar = useCallback\(/);
     assert.match(shellBody, /const handlePairPhone = useCallback\(/);
     assert.match(shellBody, /const handleConnectRelay = useCallback\(/);

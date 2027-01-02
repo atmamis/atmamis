@@ -302,12 +302,13 @@ function assertCleanRenderedText(label: string, text: string): void {
 }
 
 describe("v0.3.47-beta.1 Experimental Minimalist Mobile UI & Clever Settings", () => {
-  test("1. Experimental 3-tab bar renders 会话 | 助理 | 设置 in exact order, aggregates unified 需要你 badge, handles tap navigation & auto-hide", () => {
+  test("1. Experimental 4-tab bar renders 会话 | 助理 | 设备 | 设置 in exact order, aggregates unified 需要你 badge, handles tap navigation & auto-hide", () => {
     assert.deepEqual(
       tabBarMod.EXPERIMENTAL_TAB_SPEC.map((t) => [t.routeName, t.label]),
       [
         ["agents", "会话"],
         ["index", "助理"],
+        ["devices", "设备"],
         ["settings", "设置"],
       ],
     );
@@ -372,10 +373,11 @@ describe("v0.3.47-beta.1 Experimental Minimalist Mobile UI & Clever Settings", (
       needsYouCount: badge,
       assistantUnread: 2,
     });
-    assert.equal(resolved.length, 3, "devices tab must be excluded from 3-tab Experimental pill");
+    assert.equal(resolved.length, 4, "all 4 unified dock tabs (会话 | 助理 | 设备 | 设置) must be included");
     assert.deepEqual(resolved.map((r) => [r.label, r.focused, r.badge]), [
       ["会话", true, 3],
       ["助理", false, 2],
+      ["设备", false, 0],
       ["设置", false, 0],
     ]);
 
@@ -391,13 +393,13 @@ describe("v0.3.47-beta.1 Experimental Minimalist Mobile UI & Clever Settings", (
       const navigated: string[] = [];
       const tabProps = {
         state: { index: 1, routes },
-        descriptors: { "k-ag": { options: {} }, "k-idx": { options: {} }, "k-set": { options: {} } },
+        descriptors: { "k-ag": { options: {} }, "k-idx": { options: {} }, "k-dev": { options: {} }, "k-set": { options: {} } },
         emitter: { emit: () => ({ defaultPrevented: false }) },
         navigateToTab: (k: string) => { navigated.push(k); },
       };
       const tree = host.render(RenderTabBar, tabProps);
       assert.equal(findNodes(tree, (n) => n.props.testID === "experimental-tab-bar").length, 1);
-      assert.equal(findNodes(tree, (n) => n.props.testID === "experimental-tab-devices").length, 0);
+      assert.equal(findNodes(tree, (n) => n.props.testID === "experimental-tab-devices").length, 1);
       assert.equal(collectText(findNodes(tree, (n) => n.props.testID === "experimental-tab-badge-agents")), "2");
       assert.equal(collectText(findNodes(tree, (n) => n.props.testID === "experimental-tab-badge-index")), "2");
       assertCleanRenderedText("ExperimentalTabBar", collectText(tree));
@@ -583,34 +585,8 @@ describe("v0.3.47-beta.1 Experimental Minimalist Mobile UI & Clever Settings", (
     assert.ok(subWorkText.includes("后台运行中"), "idle agent with subagentsWorking>0 must display 后台运行中 subtitle");
     assert.equal(subWorkText.includes("空闲"), false, "must not display 空闲 when subagents are actively working");
 
-    // Classic agents.tsx also resolves authoritative spaceId and never fabricates spaceId from display name
-    storeMod.useSettings.setState({ mobileUiV3: false });
-    const RenderClassicAgents = agentsTabMod.default as unknown as (props: Record<string, unknown>) => unknown;
-    host.reset();
-    relayLog.length = 0;
-    queryMap.set(JSON.stringify(["spaces.list", "h1"]), { spaces: [{ id: "notes", name: "other" }] });
-    const classicTreeA = host.render(RenderClassicAgents, {});
-    const sidebarA = findNodes(classicTreeA, (n) => n.tag === "Sidebar")[0];
-    assert.ok(sidebarA);
-    ((sidebarA.props.d as { onDeleteSpace: (name: string) => void }).onDeleteSpace)("notes");
-    const classicDlgA = host.render(RenderClassicAgents, {});
-    const classicConfirmA = findNodes(classicDlgA, (n) => n.tag === "Pressable" && n.props.accessibilityLabel === "关闭空间")[0];
-    assert.ok(classicConfirmA);
-    (classicConfirmA.props.onPress as () => void)();
-    await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual(relayLog[0], { to: "h1", method: "space.delete", params: { spaceName: "notes", expectedTerminals: [] } });
-    assert.equal("spaceId" in relayLog[0]!.params, false);
-
-    relayLog.length = 0;
-    queryMap.set(JSON.stringify(["spaces.list", "h1"]), { spaces: [{ id: "sp-99", name: "notes" }] });
-    const classicTreeB = host.render(RenderClassicAgents, {});
-    const sidebarB = findNodes(classicTreeB, (n) => n.tag === "Sidebar")[0];
-    ((sidebarB!.props.d as { onDeleteSpace: (name: string) => void }).onDeleteSpace)("notes");
-    const classicDlgB = host.render(RenderClassicAgents, {});
-    const classicConfirmB = findNodes(classicDlgB, (n) => n.tag === "Pressable" && n.props.accessibilityLabel === "关闭空间")[0];
-    (classicConfirmB!.props.onPress as () => void)();
-    await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual(relayLog[0], { to: "h1", method: "space.delete", params: { spaceId: "sp-99", spaceName: "notes", expectedTerminals: [] } });
+    // Unified agents.tsx directly exports ExperimentalSessionsHub (retired dual Classic Sidebar)
+    assert.equal(agentsTabMod.default, sessionsHubMod.ExperimentalSessionsHub);
   });
 
   test("4. ExperimentalAssistantHub & ExperimentalSessionChrome render real interactive controls, status line, mode toggle & 新回复 quick-jump", () => {
@@ -688,20 +664,20 @@ describe("v0.3.47-beta.1 Experimental Minimalist Mobile UI & Clever Settings", (
       assert.equal(findNodes(tree, (n) => n.props.testID === "experimental-team-btn").length, 1);
       assert.equal(findNodes(tree, (n) => n.props.testID === "experimental-needs-bell-btn").length, 1);
       assert.equal(findNodes(tree, (n) => n.props.testID === "experimental-needs-bell-dot").length, 1);
+      assert.equal(findNodes(tree, (n) => n.props.testID === "mobile-single-phone-entry-btn").length, 1);
+      assert.equal(findNodes(tree, (n) => n.props.testID === "mobile-hub-open-calendar-btn").length, 1);
+      assert.equal(findNodes(tree, (n) => n.props.testID === "mobile-hub-open-memo-btn").length, 1);
       assert.equal(findNodes(tree, (n) => n.props.testID === "mobile-project-overview-strip").length, 0, "must have zero detached project-manager banner");
       const hubText = collectText(tree);
       assert.ok(hubText.includes("需要输入 · 当前会话"));
       assertCleanRenderedText("ExperimentalAssistantHub", hubText);
 
-      // Tap workspace pill -> opens tabbed Workspace sheet
-      const wsPill = findNodes(tree, (n) => n.props.testID === "experimental-workspace-pill")[0];
-      assert.ok(wsPill);
-      (wsPill.props.onPress as () => void)();
-      const wsTree = host.render(RenderAssistantHub, hubProps);
-      const wsText = collectText(wsTree);
-      assert.ok(wsText.includes("实时工作空间"));
-      assert.ok(wsText.includes("活跃会话") && wsText.includes("浏览器") && wsText.includes("桌面") && wsText.includes("文件"));
-      assertCleanRenderedText("ExperimentalAssistantHub workspace sheet", wsText);
+      // Tap needs-you bell -> opens ExperimentalNeedsYouSheet cleanly
+      const bellBtn = findNodes(tree, (n) => n.props.testID === "experimental-needs-bell-btn")[0];
+      assert.ok(bellBtn);
+      (bellBtn.props.onPress as () => void)();
+      const needsTree = host.render(RenderAssistantHub, hubProps);
+      assertCleanRenderedText("ExperimentalAssistantHub needs sheet", collectText(needsTree));
     }
 
     // Real compiled ExperimentalSessionChrome render across 390dp phone compact & 768dp wide × Light & Dark
@@ -804,7 +780,7 @@ describe("v0.3.47-beta.1 Experimental Minimalist Mobile UI & Clever Settings", (
     const totalRows = settingsExpMod.EXPERIMENTAL_SETTINGS_SECTIONS.reduce((n, s) => n + s.rows.length, 0);
     assert.ok(totalRows >= 9 && totalRows <= 10, `expected 9-10 settings rows, got ${totalRows}`);
 
-    // (a) Real compiled ExperimentalSettingsScreen across Light & Dark
+    // (a) Real compiled ExperimentalSettingsScreen across Light & Dark (unified 3-group / 7-row phone shell)
     const RenderExpSettings = settingsExpMod.ExperimentalSettingsScreen as unknown as (props: Record<string, unknown>) => unknown;
     storeMod.useSettings.setState({ server: "demo://herdr-pocket", defaultAgentMode: "chat", mobileUiV3: true });
     for (const dark of [false, true]) {
@@ -813,7 +789,7 @@ describe("v0.3.47-beta.1 Experimental Minimalist Mobile UI & Clever Settings", (
       const expTree = host.render(RenderExpSettings, {});
       assert.deepEqual(
         findNodes(expTree, (n) => n.tag === "SectionHeader").map((n) => n.props.title),
-        ["电脑与连接", "外观与提醒", "对话与助理", "关于与诊断"],
+        ["电脑与连接", "外观与提醒", "对话与助理"],
       );
       assertCleanRenderedText("ExperimentalSettingsScreen", collectText(expTree));
       const termSeg = findNodes(expTree, (n) => n.tag === "Pressable" && n.props.accessibilityLabel === "终端视图")[0];
@@ -822,19 +798,17 @@ describe("v0.3.47-beta.1 Experimental Minimalist Mobile UI & Clever Settings", (
       assert.equal(storeMod.useSettings.getState().defaultAgentMode, "terminal");
     }
 
-    // (b) Real compiled Classic settings.tsx & display-settings.tsx deduplication checks
+    // (b) Real compiled unified settings.tsx & display-settings.tsx deduplication checks
     const RenderSettingsRoute = settingsScreenMod.default as unknown as (props: Record<string, unknown>) => unknown;
     const RenderDisplaySettings = displaySettingsMod.default as unknown as (props: Record<string, unknown>) => unknown;
 
-    storeMod.useSettings.setState({ mobileUiV3: false, textScale: 1, chatDisplayMode: "standard", defaultAgentMode: "chat" });
+    storeMod.useSettings.setState({ textScale: 1, chatDisplayMode: "standard", defaultAgentMode: "chat" });
     for (const dark of [false, true]) {
       host.reset();
       host.setDark(dark);
-      const classicSettingsTree = host.render(RenderSettingsRoute, {});
-      const classicSettingsText = collectText(classicSettingsTree);
-      assert.ok(classicSettingsText.includes("服务器与配对") && classicSettingsText.includes("外观") && classicSettingsText.includes("实验室"));
-      assert.equal(classicSettingsText.includes("智能体图标主题"), false, "Classic settings.tsx must remove duplicate AgentIconThemePickerRow");
-      assert.equal(classicSettingsText.includes("更换服务器 / 重新配对"), false, "Classic settings.tsx must remove duplicate re-pair row");
+      const settingsRouteTree = host.render(RenderSettingsRoute, {});
+      assert.equal(findNodes(settingsRouteTree, (n) => n.props.testID === "experimental-settings-screen").length, 1);
+      assertCleanRenderedText("SettingsRoute", collectText(settingsRouteTree));
 
       host.reset();
       host.setDark(dark);
@@ -850,12 +824,6 @@ describe("v0.3.47-beta.1 Experimental Minimalist Mobile UI & Clever Settings", (
       (largeScaleBtn.props.onPress as () => void)();
       assert.equal(storeMod.useSettings.getState().textScale, 1.15);
     }
-
-    // Switching mobileUiV3 to true routes SettingsScreen to ExperimentalSettingsScreen
-    storeMod.useSettings.setState({ mobileUiV3: true });
-    host.reset();
-    const routedExpTree = host.render(RenderSettingsRoute, {});
-    assert.equal(findNodes(routedExpTree, (n) => n.props.testID === "experimental-settings-screen").length, 1);
 
     // (c) groupQuietBackgroundNotices + real compiled MobileQuietBackgroundNoticeGroup interaction
     const routineNotices: AssistantItem[] = [1, 2, 3, 4].map((i) => ({

@@ -37,7 +37,9 @@ test("TeaHouse empty DM invite button opens invite modal directly and confirm mo
   const btnIdx = teaTsx.indexOf('data-testid="tea-dm-empty-jump-invite-btn"');
   assert.ok(btnIdx > 0, "Expected tea-dm-empty-jump-invite-btn in TeaHouseSurface.tsx");
   const btnSlice = teaTsx.slice(btnIdx, btnIdx + 260);
-  assert.match(btnSlice, /openTeaInviteModal\("dm"\)/, "Invite button must directly open invite modal");
+  const directInline = /openTeaInviteModal\("dm"\)/.test(btnSlice);
+  const viaHelper = /onClick=\{inviteFriend\}/.test(btnSlice) && /const inviteFriend\s*=\s*\(\)\s*=>\s*void openTeaInviteModal\("dm"\)/.test(teaTsx);
+  assert.ok(directInline || viaHelper, "Invite button must directly open invite modal");
   assert.doesNotMatch(btnSlice, /scrollIntoView/, "Invite button must NOT use dead scrollIntoView");
   assert.match(teaTsx, /tea-friend-beam/, "Friend confirm card must render dual-avatar animated connection bridge");
 });

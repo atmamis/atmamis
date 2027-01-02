@@ -519,9 +519,12 @@ describe("P0 TICK-B8: Desktop Rename Partner & Connections Zero Residue (Real Ch
       // Surface 6: Narrow H5 Shell (390×844)
       await cdp.setViewport(390, 844);
       await cdp.evalJson(`window.__SET_SURFACE__('h5')`);
-      await cdp.waitFor("Boolean(document.querySelector('[data-testid=\"harmony-assistant-teahouse-tab\"]'))");
+      await cdp.waitFor("Boolean(document.querySelector('[data-testid=\"phone-partners-entry\"]'))");
       const h5Snap = await auditDomClean(`${theme}/h5-390`);
-      assert.ok(h5Snap.text.includes("伙伴"), `${theme}/h5-390: narrow shell tab must show 伙伴`);
+      const h5PartnerLabel = await cdp.evalJson<string>(
+        `document.querySelector('[data-testid="phone-partners-entry"]')?.getAttribute("aria-label") || ""`,
+      );
+      assert.ok(h5Snap.text.includes("伙伴") || h5PartnerLabel.includes("伙伴"), `${theme}/h5-390: narrow shell entry must show 伙伴`);
     }
 
     assert.deepEqual(cdp.pageErrors, [], `Unexpected page errors: ${JSON.stringify(cdp.pageErrors)}`);

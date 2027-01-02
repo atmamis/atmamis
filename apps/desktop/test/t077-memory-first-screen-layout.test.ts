@@ -507,6 +507,7 @@ let setHarnessGlobal: ((patch: { mode?: HarnessMode; tab?: MobileTabId; theme?: 
 function HarnessApp() {
   const [mode, setMode] = useState<HarnessMode>("mobile");
   const [tab, setTab] = useState<MobileTabId>("assistant");
+  const [mobileMemoryOpen, setMobileMemoryOpen] = useState(false);
   const [desktopTab, setDesktopTab] = useState<AssistantConfigDeepLink>("memories");
   const [theme, setTheme] = useState<"light" | "dark">("light");
 
@@ -520,6 +521,7 @@ function HarnessApp() {
       if (patch.mode !== undefined) setMode(patch.mode);
       if (patch.tab !== undefined) setTab(patch.tab);
       if (patch.theme !== undefined) setTheme(patch.theme);
+      setMobileMemoryOpen(false);
       setDesktopTab("memories");
     };
     (window as unknown as { __MEM_UI_READY__?: boolean }).__MEM_UI_READY__ = true;
@@ -529,19 +531,35 @@ function HarnessApp() {
     <ToastProvider>
       <div style={{ height: "100vh", width: "100vw", display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg)" }}>
         {mode === "mobile" ? (
-          <MobileAppShell
-            tab={tab}
-            onTab={setTab}
-            selectedAgentKey={null}
-            onSelectAgent={() => undefined}
-            workbenchAgent={null}
-            onOpenWorkbench={() => undefined}
-            onPairPhone={() => undefined}
-            onConnectRelay={() => undefined}
-            banner={null}
-            overlays={null}
-            fontSize="14px"
-          />
+          <>
+            <div style={{ flex: 1, minHeight: 0, display: mobileMemoryOpen ? "none" : "flex", flexDirection: "column" }}>
+              <MobileAppShell
+                tab={tab}
+                onTab={(next) => {
+                  if (next === "settings") {
+                    setMobileMemoryOpen(true);
+                    return;
+                  }
+                  setTab(next);
+                }}
+                selectedAgentKey={null}
+                onSelectAgent={() => undefined}
+                workbenchAgent={null}
+                onOpenWorkbench={() => undefined}
+                onPairPhone={() => undefined}
+                onConnectRelay={() => undefined}
+                banner={null}
+                overlays={null}
+                fontSize="14px"
+              />
+            </div>
+            {mobileMemoryOpen ? (
+              <div className="mp-scroll" style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "8px 10px", boxSizing: "border-box" }}>
+                <button type="button" data-testid="mobile-settings-subpane-back" onClick={() => setMobileMemoryOpen(false)}>返回</button>
+                <MobileAssistantConfigPanel subTab="memories" onSubTab={setDesktopTab} />
+              </div>
+            ) : null}
+          </>
         ) : (
           <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "20px 28px", boxSizing: "border-box" }}>
             <div style={{ maxWidth: 1080, marginInline: "auto" }}>
@@ -777,9 +795,9 @@ describe("Real Headless Chrome: Memory First-Screen Visual Declutter & Full Func
         await cdp.eval(`window.__MEM_API__.setMode(${JSON.stringify(vp.mode)}, ${JSON.stringify(vp.theme)}, "assistant")`);
 
         if (vp.mode === "mobile") {
-          await cdp.waitUntil<boolean>(`Boolean(document.querySelector('[data-testid="assistant-memory-shortcut"]'))`, `${vp.tag} assistant ready`);
+          await cdp.waitUntil<boolean>(`Boolean(document.querySelector('[data-testid="experimental-web-memo-btn"]'))`, `${vp.tag} assistant ready`);
           assert.equal(await cdp.eval<boolean>(`window.__MEM_API__.setInput("textarea", "留住这段草稿")`), true);
-          assert.equal(await cdp.eval<boolean>(`window.__MEM_API__.click('[data-testid="assistant-memory-shortcut"]')`), true);
+          assert.equal(await cdp.eval<boolean>(`window.__MEM_API__.click('[data-testid="experimental-web-memo-btn"]')`), true);
           await cdp.waitUntil<boolean>(`Boolean(document.querySelector('[data-testid="phone-memo-list-more"]') || document.querySelector('[data-testid="memory-search-input"]'))`, `${vp.tag} memo modal ready`);
           if (await cdp.eval<boolean>(`Boolean(document.querySelector('[data-testid="phone-memo-list-more"]'))`)) {
             assert.equal(await cdp.eval<boolean>(`window.__MEM_API__.click('[data-testid="phone-memo-list-more"]')`), true);

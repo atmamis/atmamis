@@ -537,7 +537,7 @@ describe("T-33 H5 Direct Tasks Closure", () => {
     });
     await page.setViewport(390, 844);
     await page.send("Page.navigate", { url: `${origin}/?mode=h5&theme=dark` });
-    await page.waitFor("window.__t33Ready === true && !!document.querySelector('[data-testid=\"mobile-open-tasks-btn\"]') && !!document.querySelector('textarea')");
+    await page.waitFor("window.__t33Ready === true && !!document.querySelector('[data-testid=\"experimental-web-tasks-btn\"]') && !!document.querySelector('textarea')");
 
     // 1. Capture a quick task via "记任务" (0 LLM calls).
     await typeComposer("整理门店复盘 P0");
@@ -559,19 +559,19 @@ describe("T-33 H5 Direct Tasks Closure", () => {
         if (k.startsWith("herdr-pocket-task-board-v1")) localStorage.removeItem(k);
       }
     })()`);
-    await reloadAndWait("window.__t33Ready === true && !!document.querySelector('[data-testid=\"mobile-open-tasks-btn\"]') && !!document.querySelector('textarea')");
+    await reloadAndWait("window.__t33Ready === true && !!document.querySelector('[data-testid=\"experimental-web-tasks-btn\"]') && !!document.querySelector('textarea')");
 
     // 3. Preserve an unsent draft in the composer & audit header at 390x844 Dark.
     const unsentDraft = "还没发出去的复盘补充草稿";
     await typeComposer(unsentDraft);
-    const header390 = await page.evalJson(`${AUDIT_VISIBLE_CONTROLS_EXPR}(".assistant-pane-header")`);
+    const header390 = await page.evalJson(`${AUDIT_VISIBLE_CONTROLS_EXPR}(".mp-exp-asst-row")`);
     assert.equal(header390.found, true);
     assert.deepEqual(header390.clipped, [], `390x844 header clipped: ${JSON.stringify(header390)}`);
     assert.deepEqual(header390.occluded, [], `390x844 header occluded: ${JSON.stringify(header390)}`);
     await saveScreenshot(page, "390x844-dark-assistant.png");
 
     // 4. Open Tasks directly with 1 tap (0 LLM calls).
-    await clickTestId("mobile-open-tasks-btn");
+    await clickTestId("experimental-web-tasks-btn");
     await page.waitFor(
       `!!document.querySelector('[data-testid="mobile-tasks-pane"]') && !!document.querySelector('[data-testid="mobile-task-row-${createdOnRelay.id}"]')`,
     );
@@ -690,15 +690,15 @@ describe("T-33 H5 Direct Tasks Closure", () => {
     await page.setViewport(320, 680);
     await navigateAndWait(
       `${origin}/?mode=h5&theme=light`,
-      "window.__t33Ready === true && !!document.querySelector('[data-testid=\"mobile-open-tasks-btn\"]')",
+      "window.__t33Ready === true && !!document.querySelector('[data-testid=\"experimental-web-tasks-btn\"]')",
     );
-    const header320 = await page.evalJson(`${AUDIT_VISIBLE_CONTROLS_EXPR}(".assistant-pane-header")`);
+    const header320 = await page.evalJson(`${AUDIT_VISIBLE_CONTROLS_EXPR}(".mp-exp-asst-row")`);
     assert.equal(header320.found, true);
     assert.deepEqual(header320.clipped, [], `320x680 header clipped: ${JSON.stringify(header320)}`);
     assert.deepEqual(header320.occluded, [], `320x680 header occluded: ${JSON.stringify(header320)}`);
     await saveScreenshot(page, "320x680-light-assistant.png");
 
-    await clickTestId("mobile-open-tasks-btn");
+    await clickTestId("experimental-web-tasks-btn");
     await page.waitFor(`!!document.querySelector('[data-testid="mobile-task-row-${createdOnRelay.id}"]')`);
     const tasks320 = await page.evalJson(`${AUDIT_VISIBLE_CONTROLS_EXPR}('[data-testid="mobile-tasks-pane"]')`);
     assert.equal(tasks320.found, true);

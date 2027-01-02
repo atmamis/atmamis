@@ -291,7 +291,7 @@ import "/src/styles/mobile-parity.css";
 import "/src/styles/ui-flagship-polish.css";
 import "/src/styles/mobile-quick-sessions.css";
 import { ToastProvider } from "/src/components/PocketUI.tsx";
-import { MobileAppShell, type MobileTabId } from "/src/mobile/MobileAppShell.tsx";
+import { MobileAgentsTabV3 } from "/src/mobile/MobileAgentsTabV3.tsx";
 import { liveStore, settingsStore } from "/src/lib/store.ts";
 import { syncedUiStateStore } from "/src/lib/uiStateSync.ts";
 import { recordWebRecentAgentKey, toggleWebPinnedAgentKey } from "/src/mobile/mobileQuickSessions.ts";
@@ -388,27 +388,21 @@ if (seedInitial) {
 window.__selectedHistory = [];
 
 function Harness() {
-  const [tab, setTab] = useState<MobileTabId>("agents");
-  const [selectedAgentKey, setSelectedAgentKey] = useState<string | null>(null);
   return (
     <Tooltip.Provider>
       <ToastProvider>
-        <MobileAppShell
-          tab={tab}
-          onTab={setTab}
-          selectedAgentKey={selectedAgentKey}
-          onSelectAgent={(k) => {
-            if (k) window.__selectedHistory.push(k);
-            setSelectedAgentKey(k);
-          }}
-          workbenchAgent={null}
-          onOpenWorkbench={() => {}}
-          onPairPhone={() => {}}
-          onConnectRelay={() => {}}
-          banner={null}
-          overlays={null}
-          fontSize="14px"
-        />
+        <div className="mp-shell" style={{ height: "100vh", display: "flex", flexDirection: "column", fontSize: "14px" }}>
+          <MobileAgentsTabV3
+            onSelectAgent={(k) => {
+              if (k) {
+                recordWebRecentAgentKey(k, server);
+                window.__selectedHistory.push(k);
+              }
+            }}
+            onOpenDevices={() => {}}
+            onOpenSettings={() => {}}
+          />
+        </div>
       </ToastProvider>
     </Tooltip.Provider>
   );
@@ -518,7 +512,7 @@ describe("H5 quick session resume & 1-tap filter bar real-browser E2E", () => {
       };
       return {
         pills,
-        quietFoldBtns: document.querySelectorAll('[data-testid^="mp-quiet-fold-"]').length,
+        quietFoldBtns: document.querySelectorAll('[data-testid="mp-v3-quiet-fold-btn"], [data-testid^="mp-quiet-fold-"]').length,
         hasHiddenIdleText: document.body.innerText.includes("历史空闲会话 1"),
         scrollOverflowX: document.documentElement.scrollWidth > vw,
         stripChecks: checkBtns(strip),
@@ -549,7 +543,7 @@ describe("H5 quick session resume & 1-tap filter bar real-browser E2E", () => {
     assert.ok(darkCheck.filterChecks.every((c) => c.ok), `Filter bar hit-test failed: ${JSON.stringify(darkCheck.filterChecks)}`);
 
     // Expanding collapsed quiet rows in 1 tap reveals the idle items
-    await page.evalJson(`document.querySelector('[data-testid="mp-quiet-fold-h1:core"]')?.click()`);
+    await page.evalJson(`document.querySelector('[data-testid="mp-v3-quiet-fold-btn"], [data-testid="mp-quiet-fold-h1:core"]')?.click()`);
     await page.waitFor(`document.body.innerText.includes("历史空闲会话 1")`);
 
     // Clicking pin toggles pin WITHOUT navigating into the session
@@ -567,7 +561,7 @@ describe("H5 quick session resume & 1-tap filter bar real-browser E2E", () => {
     await page.waitFor(`document.querySelector('[data-testid="mobile-qf-active"]')?.getAttribute("aria-pressed") === "true"`);
     const activeOnly = (await page.evalJson(`(() => {
       const strip = document.querySelector('[data-testid="mobile-quick-session-strip"]');
-      const listText = [...document.querySelectorAll('.mp-scroll .agent-row, .mp-scroll [class*="agent-row"]')]
+      const listText = [...document.querySelectorAll('.mp-scroll .agent-row, .mp-scroll [class*="agent-row"], .mp-scroll .mp-v3-task-row')]
         .filter((el) => !strip?.contains(el))
         .map((el) => el.textContent || "")
         .join("\\n");

@@ -517,9 +517,10 @@ describe("Task 2: Desktop-grade Mobile Smart Search (strict 空间 -> 标题 -> 
     assert.ok(results.messages.length >= 1 && results.messages[0]?.snippet.includes("网关熔断"));
   });
 
-  test("MobileSmartSearchResults, agents.tsx, AgentsHubV3.tsx, and mock.ts wire strict 3-tier order & hygiene guardrails", () => {
+  test("MobileSmartSearchResults, ExperimentalSessionsHub, AgentsHubV3.tsx, and mock.ts wire strict 3-tier order & hygiene guardrails", () => {
     const uiSrc = stripComments(readMobileText("src/components/MobileSmartSearchResults.tsx"));
-    const classicSrc = stripComments(readMobileText("src/app/(tabs)/agents.tsx"));
+    const agentsTabSrc = stripComments(readMobileText("src/app/(tabs)/agents.tsx"));
+    const sessionsHubSrc = stripComments(readMobileText("src/components/experimental/ExperimentalSessionsHub.tsx"));
     const v3Src = stripComments(readMobileText("src/components/AgentsHubV3.tsx"));
     const mockSrc = readMobileText("src/lib/mock.ts");
     const calSrc = stripComments(readMobileText("src/components/MobileCalendarTab.tsx"));
@@ -540,21 +541,22 @@ describe("Task 2: Desktop-grade Mobile Smart Search (strict 空间 -> 标题 -> 
     assert.match(uiSrc, /<HarnessAvatar\b/);
     assert.match(uiSrc, /Keyboard\.dismiss\(\)/);
 
-    // Classic & V3 wiring + placeholder + top-anchored search above list + archived toast
+    // Unified agents.tsx re-exports ExperimentalSessionsHub; both ExperimentalSessionsHub & AgentsHubV3 wire smart search above list
+    assert.match(agentsTabSrc, /ExperimentalSessionsHub/);
     for (const [name, src, listTag] of [
-      ["agents.tsx", classicSrc, "<FlashList"],
+      ["ExperimentalSessionsHub.tsx", sessionsHubSrc, "<NativeFlatList"],
       ["AgentsHubV3.tsx", v3Src, "<FlatList"],
     ] as const) {
       assert.match(src, /useMobileSmartSearch\(/, `${name} must wire useMobileSmartSearch`);
       assert.match(src, /<MobileSmartSearchResults\b/, `${name} must render MobileSmartSearchResults`);
-      assert.equal(src.includes('placeholder="搜索空间、标题或消息内容..."'), true, `${name} must update search placeholder`);
       assert.equal(src.includes("当前未在运行中"), true, `${name} must handle archived-only Uniflo hit toast`);
       const pIdx = src.indexOf("<PocketSearch");
       const lIdx = src.indexOf(listTag);
       assert.ok(pIdx > 0 && lIdx > pIdx, `${name} must keep <PocketSearch ABOVE ${listTag}`);
-      assert.equal(/<ScrollView[\s\S]*?horizontal/.test(src), false, `${name} must have ZERO horizontal ScrollView`);
       assert.match(src, /Keyboard\.dismiss\(\)/, `${name} must dismiss keyboard on result tap`);
     }
+    assert.equal(v3Src.includes('placeholder="搜索空间、标题或消息内容..."'), true, "AgentsHubV3.tsx must keep search placeholder");
+    assert.equal(/<ScrollView[\s\S]*?horizontal/.test(v3Src), false, "AgentsHubV3.tsx must have ZERO horizontal ScrollView");
 
     // Demo mock upgrades palette.search to search mock conversations & return genuine contentHits
     const mockSearchStart = mockSrc.indexOf('case "palette.search":');
@@ -572,7 +574,8 @@ describe("Task 2: Desktop-grade Mobile Smart Search (strict 空间 -> 标题 -> 
       ["MobileCalendarTab.tsx", calSrc],
       ["mobileSmartSearch.ts", engineSrc],
       ["MobileSmartSearchResults.tsx", uiSrc],
-      ["agents.tsx", classicSrc],
+      ["agents.tsx", agentsTabSrc],
+      ["ExperimentalSessionsHub.tsx", sessionsHubSrc],
       ["AgentsHubV3.tsx", v3Src],
     ] as const) {
       assert.equal(EMOJI_RE.test(code), false, `${label} must contain ZERO emojis`);

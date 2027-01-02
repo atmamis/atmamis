@@ -137,10 +137,12 @@ describe("Mobile memory delete non-stacking, PocketDialog/PocketSheet freeze gua
     assert.match(calSrc, /visible=\{visible && !confirmDelete\}/);
   });
 
-  test("settings.tsx top-left device avatar follows assistant's MobileLivingCompanion instead of hardcoded PORTRAIT/Mascot", () => {
+  test("settings screens remove hardcoded PORTRAIT/Mascot and wire CompanionPickerSheet", () => {
     const settingsSrc = readMobileFile("src/app/(tabs)/settings.tsx");
-    assert.match(settingsSrc, /import \{ MobileLivingCompanion \} from "\.\.\/\.\.\/components\/MobileLivingCompanion"/);
-    assert.match(settingsSrc, /<MobileLivingCompanion\s+mood=\{link === "online" \|\| demo \? "idle" : "sleepy"\}/);
+    const expSettingsSrc = readMobileFile("src/components/experimental/ExperimentalSettingsScreen.tsx");
+    assert.match(settingsSrc, /ExperimentalSettingsScreen/);
+    assert.match(expSettingsSrc, /import \{ CompanionPickerSheet \} from "\.\.\/MobileLivingCompanion"/);
     assert.equal(settingsSrc.includes("const PORTRAIT ="), false, "hardcoded static PORTRAIT must be removed");
+    assert.equal(expSettingsSrc.includes("const PORTRAIT ="), false, "hardcoded static PORTRAIT must be removed");
   });
 });

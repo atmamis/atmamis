@@ -84,10 +84,7 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { ToastProvider } = await import("../src/components/PocketUI.tsx");
 const { liveStore, settingsStore, updateSettings } = await import("../src/lib/store.ts");
 const {
-  DEFAULT_MOBILE_UI_V3,
-  MOBILE_UI_DEFAULT_POLICY_VERSION,
-  buildMobileUiTogglePatch,
-  resolveMobileUiDefaultPolicy,
+  withoutLegacyMobileLayout,
 } = await import("../src/mobile/mobileUiDefaultPolicy.ts");
 const {
   SETTINGS_CORE_SECTIONS,
@@ -125,19 +122,15 @@ function renderWithToast(node: React.ReactElement): string {
 }
 
 describe("H5 / HarmonyOS v0.3.46-beta.30 parity suite", () => {
-  test("1. mobileUiDefaultPolicy, settingsDisclosure & quickEditPrompt match Native contract", () => {
-    assert.equal(DEFAULT_MOBILE_UI_V3, true);
-    assert.equal(resolveMobileUiDefaultPolicy({ savedMobileUiV3: false }).mobileUiV3, true);
-    assert.equal(
-      resolveMobileUiDefaultPolicy({
-        savedMobileUiV3: false,
-        explicitClassicLocked: true,
-        policyVersion: MOBILE_UI_DEFAULT_POLICY_VERSION,
-      }).mobileUiV3,
-      false,
-    );
-    assert.equal(buildMobileUiTogglePatch(false).mobileUiClassicLocked, true);
-    assert.equal(buildMobileUiTogglePatch(true).mobileUiV3, true);
+  test("1. withoutLegacyMobileLayout, settingsDisclosure & quickEditPrompt match Native contract", () => {
+    const cleaned = withoutLegacyMobileLayout({
+      mobileUiV3: false,
+      mobileUiClassicLocked: true,
+      mobileUiDefaultPolicyVersion: 2,
+      defaultAgentMode: "term",
+      h5LayoutMode: "mobile",
+    });
+    assert.deepEqual(cleaned, { defaultAgentMode: "term", h5LayoutMode: "mobile" });
 
     assert.deepEqual(
       SETTINGS_CORE_SECTIONS.map((s) => s.title),
@@ -248,7 +241,13 @@ describe("H5 / HarmonyOS v0.3.46-beta.30 parity suite", () => {
           "h-off": { id: "h-off", name: "Mac-Off", kind: "host", platform: "win32", online: false, createdAt: 1, lastSeenAt: 2 },
         },
         direct: { "h-direct": "lan" },
-        agents: { "h-direct": [], "h-relay": [], "h-off": [] },
+        agents: {
+          "h-direct": [
+            { id: "q1", key: "h-direct/q1", deviceId: "h-direct", name: "a1", harness: "codex", status: "error", errored: true, statusNote: "429 quota exceeded", cwd: "/workspace/demo", updatedAt: 2 } as Agent,
+          ],
+          "h-relay": [],
+          "h-off": [],
+        },
       });
 
       const settingsHtml = renderWithToast(
@@ -256,7 +255,7 @@ describe("H5 / HarmonyOS v0.3.46-beta.30 parity suite", () => {
       );
       assert.ok(settingsHtml.includes("默认会话视图"));
       assert.ok(settingsHtml.includes("电脑与连接") && settingsHtml.includes("外观与提醒"));
-      assert.ok(settingsHtml.includes('data-testid="setting-mobile-ui-v3"'));
+      assert.equal(settingsHtml.includes('data-testid="setting-mobile-ui-v3"'), false);
       assert.equal(settingsHtml.includes("提醒声音"), false);
 
       const devicesHtml = renderWithToast(

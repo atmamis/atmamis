@@ -384,7 +384,9 @@ test("500-trial seeded PBT: summarizeTodayDigest partitions every non-shell agen
 
 test("Alma redesigned screens wire MobileLivingCompanion, 对话|今日|日历 switcher, hairline Agents list, top-anchored search, and contain ZERO emojis or legacy pink chrome", () => {
   const indexSrc = readMobileText("src/app/(tabs)/index.tsx");
+  const hubSrc = readMobileText("src/components/experimental/ExperimentalAssistantHub.tsx");
   const agentsTabSrc = readMobileText("src/app/(tabs)/agents.tsx");
+  const sessionsHubSrc = readMobileText("src/components/experimental/ExperimentalSessionsHub.tsx");
   const agentsCompSrc = readMobileText("src/components/agents.tsx");
   const agentsV3Src = readMobileText("src/components/AgentsHubV3.tsx");
   const mascotSrc = readMobileText("src/components/Mascot.tsx");
@@ -395,20 +397,20 @@ test("Alma redesigned screens wire MobileLivingCompanion, 对话|今日|日历 s
   assert.match(mascotSrc, /assets\/brand\/logo\.png/);
   assert.equal(mascotSrc.includes("xiaoyang-mono.png"), false);
 
-  // 2. Editorial header + 3-segment switcher (对话 | 今日 | 日历) in index.tsx
+  // 2. Unified Assistant Hub + living companion + calendar/reminders routing
   assert.deepEqual(
     almaMod.ASSISTANT_SEGMENTS.map((s) => s.label),
     ["对话", "今日", "日历"],
   );
   assert.match(indexSrc, /<MobileLivingCompanion\b/);
-  assert.match(indexSrc, /ASSISTANT_SEGMENTS/);
-  assert.match(indexSrc, /function AlmaTodayView\b/);
-  assert.match(indexSrc, /<MobileCalendarTab\b/);
+  assert.match(indexSrc, /<ExperimentalAssistantHub\b/);
   assert.match(indexSrc, /<RemindersSheet\b/);
+  assert.match(hubSrc, /\/calendar/);
 
-  // 3. Clean Agents Home: hairline dividers, top-anchored PocketSearch, amber 等你处理 (no top space bar / bottom search)
-  assert.match(agentsTabSrc, /<PocketSearch\b/);
-  assert.match(agentsTabSrc, /StyleSheet\.hairlineWidth/);
+  // 3. Clean Agents Home: unified ExperimentalSessionsHub re-export, hairline dividers, top-anchored PocketSearch, amber 等你处理
+  assert.match(agentsTabSrc, /ExperimentalSessionsHub/);
+  assert.match(sessionsHubSrc, /<PocketSearch\b/);
+  assert.match(sessionsHubSrc, /StyleSheet\.hairlineWidth/);
   assert.match(agentsCompSrc, /StyleSheet\.hairlineWidth/);
   assert.match(agentsCompSrc, /等你处理/);
   assert.match(agentsV3Src, /<PocketSearch\b/);
@@ -418,7 +420,9 @@ test("Alma redesigned screens wire MobileLivingCompanion, 对话|今日|日历 s
   const FORBIDDEN_HEXES = ["#FEE9F2", "#FF7EA8", "#FFE3EC", "#B8336A", "#1E1A26", "#27212F"];
   for (const [name, src] of [
     ["index.tsx", indexSrc],
+    ["ExperimentalAssistantHub.tsx", hubSrc],
     ["agents.tsx", agentsTabSrc],
+    ["ExperimentalSessionsHub.tsx", sessionsHubSrc],
     ["components/agents.tsx", agentsCompSrc],
     ["AgentsHubV3.tsx", agentsV3Src],
     ["almaMobile.ts", almaLibSrc],

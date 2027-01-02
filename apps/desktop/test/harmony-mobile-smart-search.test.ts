@@ -580,14 +580,16 @@ describe("HarmonyOS / Mobile H5 smart prioritized search (Space -> Title -> Mess
 
   test("wiring & visual hygiene guardrails across MobileAgentsTab, MobileAgentsTabV3, MobileSmartSearchPanel, and CSS", () => {
     const classicSrc = readDesktopFile("src/mobile/MobileAgentsTab.tsx");
+    const hubSrc = readDesktopFile("src/mobile/ExperimentalSessionsHubWeb.tsx");
     const v3Src = readDesktopFile("src/mobile/MobileAgentsTabV3.tsx");
     const panelSrc = readDesktopFile("src/mobile/MobileSmartSearchPanel.tsx");
     const coreSrc = readDesktopFile("src/mobile/mobileSmartSearch.ts");
     const cssSrc = readDesktopFile("src/styles/mobile-smart-search.css");
 
-    // Both Classic and V3 wire MobileSmartSearchPanel and unified placeholder
+    // MobileAgentsTab delegates to ExperimentalSessionsHubWeb; both active mobile hubs wire MobileSmartSearchPanel and unified placeholder
+    assert.match(classicSrc, /ExperimentalSessionsHubWeb as MobileAgentsTab/, "MobileAgentsTab.tsx must delegate to ExperimentalSessionsHubWeb");
     for (const [name, src] of [
-      ["MobileAgentsTab.tsx", classicSrc],
+      ["ExperimentalSessionsHubWeb.tsx", hubSrc],
       ["MobileAgentsTabV3.tsx", v3Src],
     ] as const) {
       assert.match(src, /<MobileSmartSearchPanel\b/, `${name} must render MobileSmartSearchPanel`);

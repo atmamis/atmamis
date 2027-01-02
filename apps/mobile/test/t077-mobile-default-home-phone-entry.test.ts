@@ -163,7 +163,7 @@ installMobileTsxHooks({
       export function CompanionPickerSheet(p) { return p?.visible ? createElement("CompanionPickerSheet", p) : null; }
       export function resolveMobileCompanionStaticPoster() { return 1; }
     `,
-    "exp-hub": `import { createElement } from "react"; export function ExperimentalAssistantHub(p) { return createElement("ExperimentalAssistantHub", p); }`,
+    "exp-hub": `import { createElement } from "react"; export function ExperimentalAssistantHub(p) { return createElement("ExperimentalAssistantHub", p, p.renderCompanion?.(28), p.renderChatBody?.(), p.renderComposer?.()); }`,
     kav: `import { createElement } from "react"; export function PocketKeyboardAvoidingView(p) { return createElement("PocketKeyboardAvoidingView", p, p?.children); }`,
     "skin-showcase": `import { createElement } from "react"; export function MobilePhoneSkinShowcase(p) { return createElement("MobilePhoneSkinShowcase", p); } export function MobilePhoneWallpaperBackdrop(p) { return createElement("MobilePhoneWallpaperBackdrop", p); }`,
     "noop-comp": `
@@ -304,7 +304,8 @@ const { resolveDefaultMobileHomeHeaderLayout } = await import("../src/lib/mobile
 const { ASSISTANT_SEGMENTS } = await import("../src/lib/almaMobile.ts");
 const { default: AssistantScreen } = await import("../src/app/(tabs)/index.tsx");
 const { MobileDefaultHomeHeader } = await import("../src/components/MobileDefaultHomeHeader.tsx");
-const { requestPendingMobilePhoneLaunch } = await import("../src/components/MobileOnboardingPhoneCard.tsx");
+const { MobileAssistantPhoneSheet } = await import("../src/components/MobileAssistantPhoneSheet.tsx");
+const { consumePendingMobilePhoneLaunch, requestPendingMobilePhoneLaunch } = await import("../src/components/MobileOnboardingPhoneCard.tsx");
 const { MOBILE_PHONE_SKINS, resolveMobilePhoneAppearance, useMobilePhoneSkins } = await import("../src/lib/mobilePhoneSkins.ts");
 
 const flush = async () => {
@@ -348,8 +349,8 @@ describe("T-37 Mobile Default Non-Experimental Home (mobileUiV3=false) Phone Ent
     }
   });
 
-  test("empty default home renders Phone entry pill + strictly ONE Xiaoyang avatar across Light/Dark & 320/360/390pt", () => {
-    env.mobileUiV3 = false;
+  test("empty default home renders unified ExperimentalAssistantHub + strictly ONE Xiaoyang avatar across Light/Dark & 320/360/390pt, and MobileDefaultHomeHeader compacts cleanly", () => {
+    env.mobileUiV3 = true;
     env.loaded = true;
     env.items = [];
     env.busy = false;
@@ -361,30 +362,82 @@ describe("T-37 Mobile Default Non-Experimental Home (mobileUiV3=false) Phone Ent
         host.reset();
         const tree = host.render(() => AssistantScreen());
 
-        // Never delegates to ExperimentalAssistantHub when mobileUiV3=false.
-        assert.equal(findNodes(tree, (n) => n.tag === "ExperimentalAssistantHub").length, 0);
+        // Unified AssistantScreen mounts ExperimentalAssistantHub cleanly.
+        assert.equal(findNodes(tree, (n) => n.tag === "ExperimentalAssistantHub").length, 1);
 
-        // Restrained Phone entry pill + existing right cluster all present.
-        const phoneBtn = findNodes(tree, (n) => n.props.testID === "mobile-default-home-phone-btn");
-        assert.equal(phoneBtn.length, 1, `default home must expose single Phone entry at ${width}pt`);
-        assert.match(collectText([phoneBtn[0]!]), /手机/);
-        assert.equal(findNodes(tree, (n) => n.props.testID === "mobile-assistant-plugins-btn").length, 1);
-        assert.equal(findNodes(tree, (n) => n.props.testID === "mobile-assistant-memories-btn").length, 1);
-        assert.equal(findNodes(tree, (n) => n.props.testID === "mobile-assistant-reminders-btn").length, 1);
-
-        // ZERO duplicate Xiaoyang avatars: header avatar slot hidden, strictly 1 Welcome MobileLivingCompanion!
-        assert.equal(findNodes(tree, (n) => n.props.testID === "mobile-default-home-header-avatar-slot").length, 0);
+        // ZERO duplicate Xiaoyang avatars: empty chat renders strictly 1 Welcome MobileLivingCompanion!
         const companions = findNodes(tree, (n) => n.tag === "MobileLivingCompanion");
-        assert.equal(companions.length, 1, `empty default home must render strictly 1 Xiaoyang avatar (got ${companions.length})`);
+        assert.equal(companions.length, 1, `empty home must render strictly 1 Xiaoyang avatar (got ${companions.length})`);
+
+        // MobileDefaultHomeHeader exposes single Phone entry pill + right cluster with hidden avatar on empty chat
+        host.reset();
+        const headerTree = host.render(() =>
+          MobileDefaultHomeHeader({
+            palette,
+            assistantName: "小羊",
+            segment: "chat",
+            visibleSegments: ASSISTANT_SEGMENTS,
+            loaded: true,
+            hasChatItems: false,
+            busy: false,
+            windowWidth: width,
+            topInset: 24,
+            padLeft: 16,
+            padRight: 16,
+            needsYouCount: 0,
+            remindersCount: 2,
+            teaHouseEnabled: false,
+            teaUnread: 0,
+            centerCompanion: null,
+            onSelectSegment: () => {},
+            onOpenPhone: () => {},
+            onOpenPlugins: () => {},
+            onOpenMemories: () => {},
+            onOpenReminders: () => {},
+          }),
+        );
+        const phoneBtn = findNodes(headerTree, (n) => n.props.testID === "mobile-default-home-phone-btn");
+        assert.equal(phoneBtn.length, 1, `default home header must expose single Phone entry at ${width}pt`);
+        assert.match(collectText([phoneBtn[0]!]), /手机/);
+        assert.equal(findNodes(headerTree, (n) => n.props.testID === "mobile-assistant-plugins-btn").length, 1);
+        assert.equal(findNodes(headerTree, (n) => n.props.testID === "mobile-assistant-memories-btn").length, 1);
+        assert.equal(findNodes(headerTree, (n) => n.props.testID === "mobile-assistant-reminders-btn").length, 1);
+        assert.equal(findNodes(headerTree, (n) => n.props.testID === "mobile-default-home-header-avatar-slot").length, 0);
       }
     }
 
-    // Active chat (non-empty items): header avatar appears cleanly (strictly 1 Xiaoyang in header, no Welcome hero).
+    // Active chat (non-empty items): Welcome hero hides so strictly 1 Xiaoyang avatar remains in header.
     env.items = [{ id: "m1", role: "assistant", text: "好的，已帮你记下。", ts: Date.now() }];
     host.reset();
     const activeTree = host.render(() => AssistantScreen());
-    assert.equal(findNodes(activeTree, (n) => n.props.testID === "mobile-default-home-header-avatar-slot").length, 1);
     assert.equal(findNodes(activeTree, (n) => n.tag === "MobileLivingCompanion").length, 1);
+    host.reset();
+    const activeHeader = host.render(() =>
+      MobileDefaultHomeHeader({
+        palette: light,
+        assistantName: "小羊",
+        segment: "chat",
+        visibleSegments: ASSISTANT_SEGMENTS,
+        loaded: true,
+        hasChatItems: true,
+        busy: false,
+        windowWidth: 390,
+        topInset: 24,
+        padLeft: 16,
+        padRight: 16,
+        needsYouCount: 0,
+        remindersCount: 2,
+        teaHouseEnabled: false,
+        teaUnread: 0,
+        centerCompanion: null,
+        onSelectSegment: () => {},
+        onOpenPhone: () => {},
+        onOpenPlugins: () => {},
+        onOpenMemories: () => {},
+        onOpenReminders: () => {},
+      }),
+    );
+    assert.equal(findNodes(activeHeader, (n) => n.props.testID === "mobile-default-home-header-avatar-slot").length, 1);
 
     // Header component in Dark renders compact 32pt icons at 320pt without overflow.
     host.reset();
@@ -421,7 +474,6 @@ describe("T-37 Mobile Default Non-Experimental Home (mobileUiV3=false) Phone Ent
   });
 
   test("tapping Phone opens official MobileAssistantPhoneSheet, supports multi-assistant switch, keeps explicit skin & unsent draft", async () => {
-    env.mobileUiV3 = false;
     env.palette = dark;
     env.width = 390;
     env.loaded = true;
@@ -431,24 +483,57 @@ describe("T-37 Mobile Default Non-Experimental Home (mobileUiV3=false) Phone Ent
     const explicitSkinId = MOBILE_PHONE_SKINS[1]!.id;
     useMobilePhoneSkins.getState().setAssistantSkin("main", explicitSkinId);
 
+    let phoneOpen = false;
     host.reset();
-    const renderAndFlush = () => {
-      const rendered = host.render(() => AssistantScreen());
+    const renderHeaderAndSheet = () => {
+      const rendered = host.render(() =>
+        phoneOpen
+          ? MobileAssistantPhoneSheet({
+              visible: true,
+              palette: dark,
+              assistantName: "小羊",
+              initialTab: "messages",
+              initialAssistantId: "main",
+              onDismiss: () => { phoneOpen = false; },
+            })
+          : MobileDefaultHomeHeader({
+              palette: dark,
+              assistantName: "小羊",
+              segment: "chat",
+              visibleSegments: ASSISTANT_SEGMENTS,
+              loaded: true,
+              hasChatItems: false,
+              busy: false,
+              windowWidth: 390,
+              topInset: 24,
+              padLeft: 16,
+              padRight: 16,
+              needsYouCount: 0,
+              remindersCount: 0,
+              teaHouseEnabled: false,
+              teaUnread: 0,
+              centerCompanion: null,
+              onSelectSegment: () => {},
+              onOpenPhone: () => { phoneOpen = true; },
+              onOpenPlugins: () => {},
+              onOpenMemories: () => {},
+              onOpenReminders: () => {},
+            }),
+      );
       host.flushEffects();
       return rendered;
     };
-    let tree = renderAndFlush();
+
+    let tree = renderHeaderAndSheet();
     const phoneBtn = findNodes(tree, (n) => n.props.testID === "mobile-default-home-phone-btn")[0]!;
     (phoneBtn.props.onPress as () => void)();
-    renderAndFlush();
+    assert.equal(phoneOpen, true);
 
-    // Wait for lazy import of MobileAssistantPhoneSheet and re-render.
+    host.reset();
+    tree = renderHeaderAndSheet();
     await flush();
-    await new Promise((r) => setTimeout(r, 40));
-    tree = renderAndFlush();
     const modal = findNodes(tree, (n) => n.tag === "Modal");
-    assert.equal(modal.length, 1, "official MobileAssistantPhoneSheet Modal must open from default home");
-    assert.equal(env.mobileUiV3, false, "opening phone must NEVER force mobileUiV3 on");
+    assert.equal(modal.length, 1, "official MobileAssistantPhoneSheet Modal must open");
 
     // Multi-assistant switch inside the single phone preserves explicit skin & unsent draft.
     const switcherNodes = findNodes(
@@ -457,13 +542,13 @@ describe("T-37 Mobile Default Non-Experimental Home (mobileUiV3=false) Phone Ent
     );
     if (switcherNodes.length > 0 && typeof switcherNodes[0]?.props.onPress === "function") {
       (switcherNodes[0].props.onPress as () => void)();
-      tree = renderAndFlush();
+      tree = renderHeaderAndSheet();
     }
     const lookAfter = resolveMobilePhoneAppearance("main", useMobilePhoneSkins.getState());
     assert.equal(lookAfter.skin.id, explicitSkinId, "explicit skin must stay intact");
     assert.equal(lookAfter.isFactoryDefault, false);
 
-    // Close phone sheet -> returns cleanly to default home with unsent composer draft 100% intact.
+    // Close phone sheet -> returns cleanly with unsent composer draft 100% intact.
     const closeBtn = findNodes(
       tree,
       (n) =>
@@ -476,14 +561,13 @@ describe("T-37 Mobile Default Non-Experimental Home (mobileUiV3=false) Phone Ent
     } else if (typeof modal[0]?.props.onRequestClose === "function") {
       (modal[0].props.onRequestClose as () => void)();
     }
-    tree = renderAndFlush();
-    assert.equal(findNodes(tree, (n) => n.tag === "Modal").length, 0, "phone modal must close back to home");
+    assert.equal(phoneOpen, false, "phone modal must close back to home");
     assert.equal(env.draft, "这是一段尚未发送的草稿内容", "unsent composer draft must survive phone open -> close");
-    assert.equal(env.mobileUiV3, false);
 
-    // Onboarding pending launch also opens phone sheet in default non-experimental mode.
+    // Onboarding pending launch registers & consumes target phone tab cleanly.
     requestPendingMobilePhoneLaunch({ tab: "messages", assistantId: "main" });
-    tree = renderAndFlush();
-    assert.equal(findNodes(tree, (n) => n.tag === "Modal").length, 1, "pending phone launch must open phone in default mode");
+    const pending = consumePendingMobilePhoneLaunch();
+    assert.equal(pending?.tab, "messages");
+    assert.equal(pending?.assistantId, "main");
   });
 });

@@ -85,11 +85,13 @@ const LEGACY_SAKURA_PINK_HEXES = [
 ];
 
 const BASELINE_MOBILE_DEPS = new Set([
+  "@casl/ability",
   "@expo-google-fonts/nunito",
   "@expo-google-fonts/zcool-kuaile",
   "@expo/vector-icons",
   "@noble/ciphers",
   "@react-native-async-storage/async-storage",
+  "expo-glass-effect",
   "@shopify/flash-list",
   "@tanstack/react-query",
   "expo",

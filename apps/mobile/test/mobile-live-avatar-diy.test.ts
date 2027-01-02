@@ -234,13 +234,14 @@ describe("Mobile experimental live avatar DIY parity, default-OFF safety & pure-
   test("mobile live dynamic avatar enforces pure #FFFFFF background and bundles all preset WebP assets", () => {
     const liveSrc = readMobileText("src/components/LiveDynamicAvatar.tsx");
     const sheetSrc = readMobileText("src/components/LiveAvatarDiySheet.tsx");
-    const settingsSrc = readMobileText("src/app/(tabs)/settings.tsx");
+    const expSettingsSrc = readMobileText("src/components/experimental/ExperimentalSettingsScreen.tsx");
     const companionSrc = readMobileText("src/components/MobileLivingCompanion.tsx");
 
     assert.match(liveSrc, /#FFFFFF/);
     assert.match(liveSrc, /react-native-reanimated/);
     assert.match(liveSrc, /react-native-svg/);
-    assert.match(settingsSrc, /动态形象工坊（实验性）/);
+    assert.match(expSettingsSrc, /动态形象工坊/);
+    assert.match(expSettingsSrc, /liveAvatarDiyEnabled/);
     assert.match(companionSrc, /liveAvatarDiyEnabled/);
     assert.match(sheetSrc, /保存并应用动态形象/);
 

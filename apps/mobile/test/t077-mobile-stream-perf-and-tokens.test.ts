@@ -1151,8 +1151,9 @@ describe("P0-5 & P0-6: Failure/Stopped/429/Unverified In-Place Retry, Switch-Mod
     assert.equal(findNodes(roomTree, (n: RenderedNode) => n.props.testID === "experimental-room-failed-rm-f1-switch-model-btn").length, 1);
     assert.equal(findNodes(roomTree, (n: RenderedNode) => n.props.testID === "experimental-room-failed-rm-s2-retry-btn").length, 1);
 
-    // 2. AssistantScreen
+    // 2. AssistantScreen (reset activeRoomId from step 1 so unified ExperimentalAssistantHub mounts main AssistantChatBody)
     host.reset();
+    collabMod.useMobileBotCollaboration.setState({ activeRoomId: null });
     storeMod.useSettings.setState({ server: "mock://demo", mobileUiV3: false, textScale: 1 });
     asstConfigMod.useAssistantConfig.setState({
       config: {

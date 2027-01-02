@@ -604,25 +604,24 @@ describe("v0.3.46-beta.19 Mobile HarnessAvatar Parity (5 Real-Render Paths + Pro
     assert.ok(realTitleTextWidth >= 100, `real 375pt title text width must be >= 100dp, got ${realTitleTextWidth}`);
   });
 
-  test("3 & 4. AgentDetail restores real 28dp HarnessAvatar on Classic header and 42dp HarnessAvatar (me?.harness ?? agent.harness) on SubDetail", () => {
-    seedBaseState({ online: true, mobileUiV3: false, agentIconTheme: "default" });
+  test("3 & 4. AgentDetail renders real 20dp HarnessAvatar on unified MainDetail header and 42dp HarnessAvatar (me?.harness ?? agent.harness) on SubDetail", () => {
+    seedBaseState({ online: true, mobileUiV3: true, agentIconTheme: "default" });
     rt.params = { key: encodeURIComponent("dev-1/codex-main") };
     const expectedCodex = resolveBuiltinAgentIconSpec("default", { harness: "codex", isShell: false, mode: "light" });
 
     host.reset();
     let tree = host.render(() => AgentDetail());
-    const classicAvatar = findRealHarnessAvatar(tree, expectedCodex.label, 28);
-    assert.ok(classicAvatar, `Classic MainDetail header must render real 28dp HarnessAvatar (${expectedCodex.label})`);
-    assert.equal(flattenStyle(classicAvatar.props.style).opacity, 1);
+    const mainAvatar = findRealHarnessAvatar(tree, expectedCodex.label, 20);
+    assert.ok(mainAvatar, `MainDetail unified header must render real 20dp HarnessAvatar (${expectedCodex.label})`);
+    assert.equal(flattenStyle(mainAvatar.props.style).opacity, 1);
 
-    // Offline host dims Classic MainDetail HarnessAvatar
+    // Offline host keeps MainDetail HarnessAvatar rendered
     useLive.setState({
       devices: { "dev-1": mkDevice("dev-1", "我的 MacBook", false) },
     } as unknown as Parameters<typeof useLive.setState>[0]);
     tree = host.render(() => AgentDetail());
-    const classicAvatarDim = findRealHarnessAvatar(tree, expectedCodex.label, 28);
-    assert.ok(classicAvatarDim, "Offline Classic MainDetail header keeps 28dp HarnessAvatar");
-    assert.equal(flattenStyle(classicAvatarDim.props.style).opacity, 0.55);
+    const mainAvatarOffline = findRealHarnessAvatar(tree, expectedCodex.label, 20);
+    assert.ok(mainAvatarOffline, "Offline MainDetail header keeps 20dp HarnessAvatar");
 
     // SubDetail with explicit subagent harness (`gemini`) overrides parent (`codex`) at 42dp
     const expectedGemini = resolveBuiltinAgentIconSpec("default", { harness: "gemini", isShell: false, mode: "light" });

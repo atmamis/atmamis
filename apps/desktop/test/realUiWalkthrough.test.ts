@@ -55,9 +55,10 @@ test("every real desktop & mobile component exposes its data-tour anchor and Rad
   const agentsView = readSrc("src/views/AgentsView.tsx");
   const pocketUi = readSrc("src/components/PocketUI.tsx");
   const mobileShell = readSrc("src/mobile/MobileAppShell.tsx");
+  const phoneNav = readSrc("src/mobile/PhoneNavigationWeb.tsx");
   const mobileDevices = readSrc("src/mobile/MobileDevicesTab.tsx");
-  const mobileAgents = readSrc("src/mobile/MobileAgentsTab.tsx");
-  const mobileSettings = readSrc("src/mobile/MobileSettingsTab.tsx");
+  const mobileAgents = readSrc("src/mobile/ExperimentalSessionsHubWeb.tsx");
+  const mobileSettings = readSrc("src/mobile/PhoneSettingsWeb.tsx");
 
   for (const [label, src, token] of [
     ["ShellSidebar", sidebar, 'data-tour="sidebar-new-space"'],
@@ -80,10 +81,11 @@ test("every real desktop & mobile component exposes its data-tour anchor and Rad
     ["PairPhoneModal", pairModal, 'dataTour="pair-phone-modal"'],
     ["AgentsView", agentsView, 'dataTour="create-agent-modal"'],
     ["PocketUI", pocketUi, 'data-tour-ui="true"'],
-    ["MobileAppShell", mobileShell, 'data-tour={`mp-tab-${item.id}`}'],
+    ["MobileAppShell", mobileShell, "<PhoneNavigationWeb"],
+    ["PhoneNavigationWeb", phoneNav, 'data-tour={`mp-tab-${slot.id}`}'],
     ["MobileDevicesTab", mobileDevices, 'data-tour="mp-devices-actions"'],
-    ["MobileAgentsTab", mobileAgents, 'data-tour="mp-agents-fab"'],
-    ["MobileSettingsTab", mobileSettings, 'data-tour="mp-settings-tutorial"'],
+    ["ExperimentalSessionsHubWeb", mobileAgents, 'data-tour="mp-agents-fab"'],
+    ["PhoneSettingsWeb", mobileSettings, 'data-tour="mp-settings-tutorial"'],
   ] as const) {
     assert.ok(src.includes(token), `${label} must include ${token}`);
   }

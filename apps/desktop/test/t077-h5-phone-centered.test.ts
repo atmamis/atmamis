@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ToastProvider } from "/src/components/PocketUI.tsx";
-import { MobileAppShell } from "/src/mobile/MobileAppShell.tsx";
+import { AssistantView } from "/src/views/AssistantView.tsx";
 import { assistantStore } from "/src/lib/assistant.ts";
 import { settingsStore } from "/src/lib/store.ts";
 import { botCollaborationStore } from "/src/lib/botCollaborationClient.ts";
@@ -32,11 +32,13 @@ const tid=id=>document.querySelector('[data-testid="'+id+'"]');
 window.run=(theme,v3=false)=>{
   document.documentElement.dataset.theme=theme;
   flushSync(()=>{
-    settingsStore.set({theme,server:"demo://local",mobileUiV3:v3});
+    settingsStore.set({theme,server:"demo://local"});
     botCollaborationStore.set({needsYou:{nowCount:1,items:[]}});
     assistantStore.set({ready:true,loaded:true,busy:false,voice:true,memorySummary:{totalNodes:12},
       reminders:[{id:"review",text:"核对"}],items:[{id:"answer",role:"assistant",text:"已核对。",ts:Date.now()}]});
-    root.render(h(Tooltip.Provider,null,h(ToastProvider,null,h(MobileAppShell,props))));
+    root.render(h(Tooltip.Provider,null,h(ToastProvider,null,
+      h("div",{className:"mp-shell",style:{height:"100vh",display:"flex",flexDirection:"column",fontSize:"14px"}},
+        h("div",{className:"mp-body"},h(AssistantView,{onOpenAgent:noop,onOpenTasks:noop,compactPhone:!v3,phoneHeader:v3}))))));
   });
   return true;
 };

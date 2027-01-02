@@ -323,9 +323,11 @@ describe("Issue #92: legacy relay onboarding lockout, 404 native fallback, and P
 
   test("PluginsPane & SettingsFrame persist cefStatus/cuStatus in localStorage SWR, pre-warm on Settings open, and lock card geometry", () => {
     const pluginsSrc = readFileSync(resolve(DESKTOP_ROOT, "src/views/settings/PluginsPane.tsx"), "utf8");
+    const openCuHelperSrc = readFileSync(resolve(DESKTOP_ROOT, "src/views/settings/openCuToggleHelper.ts"), "utf8");
     const frameSrc = readFileSync(resolve(DESKTOP_ROOT, "src/views/settings/SettingsFrame.tsx"), "utf8");
-    assert.match(pluginsSrc, /PLUGINS_CEF_STATUS_STORAGE_KEY/);
-    assert.match(pluginsSrc, /PLUGINS_CU_STATUS_STORAGE_KEY/);
+    assert.match(openCuHelperSrc, /PLUGINS_CEF_STATUS_STORAGE_KEY/);
+    assert.match(openCuHelperSrc, /PLUGINS_CU_STATUS_STORAGE_KEY/);
+    assert.match(pluginsSrc, /from "\.\/openCuToggleHelper"/);
     assert.match(pluginsSrc, /export function prewarmPluginsPaneStatus/);
     assert.match(pluginsSrc, /CAPABILITY_PLUGIN_AVATAR_PX\s*=\s*36/);
     assert.match(pluginsSrc, /PLUGIN_CARD_BADGE_ROW_MIN_HEIGHT_PX/);
