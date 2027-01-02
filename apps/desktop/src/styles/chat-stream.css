@@ -307,16 +307,13 @@
 
 @keyframes chatStreamSheen {
   0% {
-    opacity: 0.62;
-    transform: translate3d(0, 0, 0);
+    opacity: 0.72;
   }
-  48% {
+  55% {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
   }
   100% {
-    opacity: 0.92;
-    transform: translate3d(0, 0, 0);
+    opacity: 1;
   }
 }
 
@@ -335,9 +332,9 @@
   .t3-work-preview.is-streaming,
   .t3-live-shine {
     color: var(--muted);
-    /* Pure GPU-composited opacity sweep once when the row starts streaming
-       (zero background-position or text-clip repaints in WebKit). */
-    animation: chatStreamSheen 1.8s linear 1;
+    /* Pure opacity sweep once when the row starts streaming (zero transform/CALayer
+       promote-demote snap, zero background-position or text-clip repaints in WebKit). */
+    animation: chatStreamSheen 1.6s ease-out 1 both;
   }
 
   /* Dark theme monochrome sheen contrast tuning */

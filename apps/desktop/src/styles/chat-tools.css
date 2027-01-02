@@ -3556,15 +3556,20 @@ html[data-app-focused="false"] .effort-cosmic-star,
   padding: 2px 6px;
   color: var(--muted);
   font-size: calc(13px * var(--ts, 1));
+  line-height: 1.35;
   font-variant-numeric: tabular-nums;
 }
 
 .t3-working-ic {
   flex: none;
+  display: block;
   color: var(--faint);
 }
 
 .t3-working-elapsed {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.35;
   font-size: calc(12px * var(--ts, 1));
   color: var(--faint);
 }
@@ -3572,7 +3577,14 @@ html[data-app-focused="false"] .effort-cosmic-star,
 .t3-live-shine {
   display: inline-block;
   min-width: 0;
+  line-height: 1.35;
   color: var(--muted);
+}
+
+.t3-working-row .t3-live-shine {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.35;
 }
 
 .t3-blocked-bar {

@@ -3052,10 +3052,18 @@ html[data-app-focused="false"] .pk-quota-alert-card,
 /* Drop GPU backing-layer promotion (will-change) and offscreen backdrop blurs inside hidden layers or hidden windows. */
 :root[data-window-hidden="1"] .session-portal-deck-back,
 :root[data-window-hidden="1"] .session-portal-deck-front,
+:root[data-window-hidden="1"] .ctms-thumb,
+:root[data-window-hidden="1"] .v3-seg-thumb,
 :root[data-window-idle="1"] .session-portal-deck-back,
 :root[data-window-idle="1"] .session-portal-deck-front,
+:root[data-window-idle="1"] .ctms-thumb,
+:root[data-window-idle="1"] .v3-seg-thumb,
 .v3-tab-layer.is-hidden .session-portal-deck-back,
-.v3-tab-layer.is-hidden .session-portal-deck-front {
+.v3-tab-layer.is-hidden .session-portal-deck-front,
+.v3-tab-layer.is-hidden .ctms-thumb,
+.v3-tab-layer.is-hidden .v3-seg-thumb,
+.chat-pane-layer.is-hidden .ctms-thumb,
+.chat-pane-layer.is-hidden .v3-seg-thumb {
   will-change: auto !important;
 }
 

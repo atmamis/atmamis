@@ -1,12 +1,15 @@
 import {
-  BOT_ROOM_LIVE_PREVIEW_CHARS, mergeBotRoomLiveReplies,
-  type AssistantSubagentJob, type BotHandoffRecord, type BotRoomLiveReply, type BotRoomRecord,
+  BOT_ROOM_LIVE_PREVIEW_CHARS, isBotRoomLiveActivity, mergeBotRoomLiveReplies,
+  type AssistantSubagentJob, type BotHandoffRecord, type BotRoomLiveActivity,
+  type BotRoomLiveReply, type BotRoomRecord,
 } from "@herdr-pocket/protocol";
 import { computeSafeStreamedTextPrefix } from "./acpLlmBridge.ts";
 import { DELTA_STREAM_THROTTLE_MS } from "./deltaBuffer.ts";
+import type { LlmRequest } from "./llmTypes.ts";
 import type { RuntimeVaultInjector } from "./safetyBoundary.ts";
 
 type Job = Readonly<AssistantSubagentJob>;
+export type RoomActivitySink = (activity: BotRoomLiveActivity) => void;
 type Entry = {
   job: Job;
   roomId: string;
@@ -15,6 +18,7 @@ type Entry = {
   changed: () => void;
   revision: number;
   stage: "thinking" | "reading_project";
+  activity?: BotRoomLiveActivity;
   raw: string;
   truncated: boolean;
   filter?: ReturnType<RuntimeVaultInjector["roomOutputFilter"]>;
@@ -23,12 +27,23 @@ type Entry = {
 // Only the actual engine invocation can receive this capability. In particular,
 // forwarding a copy of job.meta or a user-supplied runId never enables streaming.
 const active = new WeakMap<Job, Entry>();
+// Capability channel from the authorized subagent runner to its resolved model adapter,
+// carrying ONLY closed allow-listed public activity labels (never raw reasoning or tool args).
+const requestActivitySinks = new WeakMap<LlmRequest, RoomActivitySink>();
+
+export function bindRoomActivitySink(req: LlmRequest, sink: RoomActivitySink): void {
+  requestActivitySinks.set(req, sink);
+}
+
+export function readRoomActivitySink(req: LlmRequest): RoomActivitySink | undefined {
+  return requestActivitySinks.get(req);
+}
 
 function wholePrefix(text: string) {
   return text.slice(0, BOT_ROOM_LIVE_PREVIEW_CHARS).replace(/[\uD800-\uDBFF]$/, "");
 }
 
-/** Never subscribe to reasoning, progress labels, tool arguments or trace events. */
+/** Never subscribe to raw reasoning text, free-form progress labels, tool arguments or trace details. */
 export function roomTextStream(job: Job, vault: RuntimeVaultInjector) {
   const entry = active.get(job);
   if (!entry) return;
@@ -36,9 +51,18 @@ export function roomTextStream(job: Job, vault: RuntimeVaultInjector) {
   entry.filter = filter;
   return {
     reset() {
-      if (entry.signal.aborted || active.get(job) !== entry || !entry.raw) return;
+      if (entry.signal.aborted || active.get(job) !== entry || (!entry.raw && !entry.activity)) return;
       entry.raw = "";
       entry.truncated = false;
+      entry.activity = undefined;
+      entry.revision++;
+      entry.changed();
+    },
+    onActivity(activity: BotRoomLiveActivity) {
+      if (entry.signal.aborted || active.get(job) !== entry || entry.stage === "reading_project") return;
+      if (preview(entry)) return;
+      if (!isBotRoomLiveActivity(activity) || entry.activity === activity) return;
+      entry.activity = activity;
       entry.revision++;
       entry.changed();
     },
@@ -58,6 +82,7 @@ export function markRoomProjectRead(job: Job) {
   const entry = active.get(job);
   if (!entry || entry.signal.aborted || entry.stage === "reading_project") return;
   entry.stage = "reading_project";
+  entry.activity = undefined;
   entry.raw = "";
   entry.revision++;
   entry.changed();
@@ -120,7 +145,9 @@ export class RoomLiveFeed {
       replies.push({
         roomId: room.roomId, runId, botId: run.toBotId, sourceSequence: run.sequence,
         runRevision: room.runRevision ?? 0, revision: entry.revision,
-        ...(text ? { phase: "responding", ...text } : { phase: entry.stage }),
+        ...(text
+          ? { phase: "responding", ...text }
+          : { phase: entry.stage, ...(entry.activity ? { activity: entry.activity } : {}) }),
       });
     }
     return mergeBotRoomLiveReplies(room, replies);
@@ -130,6 +157,7 @@ export class RoomLiveFeed {
     const entry = this.entries.get(runId);
     if (!entry) return;
     active.delete(entry.job);
+    entry.activity = undefined;
     entry.raw = "";
     entry.filter = undefined;
     this.entries.delete(runId);

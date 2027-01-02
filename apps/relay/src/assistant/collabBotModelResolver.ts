@@ -1,8 +1,10 @@
 import {
-  BOT_TURN_ERRORS, botModelToChat, type AssistantAcpConfig, type BotChatModel,
-  type BotHandoffStatus, type BotTurnFailureCode, type CollabBotProfile, type Device, type ProjectBotRecord,
+  BOT_TURN_ERRORS, botModelToChat, type AssistantAcpConfig, type AssistantTraceStep,
+  type BotChatModel, type BotHandoffStatus, type BotRoomLiveActivity, type BotTurnFailureCode,
+  type CollabBotProfile, type Device, type ProjectBotRecord,
 } from "@herdr-pocket/protocol";
 import { createAcpBackedLlm, type AcpBackedLlmDeps } from "./acpLlmBridge.ts";
+import { readRoomActivitySink, type RoomActivitySink } from "./botRoomLive.ts";
 import { makeLlm, type ContentBlock, type Llm, type LlmRequest, type LlmTarget } from "./llm.ts";
 import type { RuntimeVaultInjector } from "./safetyBoundary.ts";
 
@@ -98,17 +100,84 @@ export function modelFailure(error: unknown, local: boolean): string {
 
 type Local = Pick<AssistantAcpConfig, "harness" | "model" | "effort" | "deviceId">;
 
+/** Maps an ACP trace step's coarse kind/status strictly onto the closed public activity allow-list. */
+export function mapAcpToolStepToRoomActivity(
+  step: Pick<AssistantTraceStep, "kind" | "status">,
+): BotRoomLiveActivity {
+  if (step.status === "done") return "正在整理结果";
+  switch ((step.kind ?? "").trim().toLowerCase()) {
+    case "read":
+      return "正在读取文件";
+    case "search":
+      return "正在检索信息";
+    case "browser":
+    case "fetch":
+    case "web":
+      return "正在查阅资料";
+    case "think":
+      return "正在整理思路";
+    default:
+      return "正在执行操作";
+  }
+}
+
+/** Classifies internal ACP busy strings strictly onto the closed public activity allow-list. */
+export function mapAcpBusyToRoomActivity(label: string): BotRoomLiveActivity | undefined {
+  const clean = label.trim();
+  if (!clean) return undefined;
+  if (/切换|备用/.test(clean)) return "正在切换备用引擎";
+  if (/重试/.test(clean)) return "正在重试生成";
+  if (/汇总|整理/.test(clean)) return "正在整理结果";
+  if (/读取文件|代码分析/.test(clean)) return "正在读取文件";
+  if (/搜索|检索|查询|查看/.test(clean)) return "正在检索信息";
+  if (/网页|浏览器/.test(clean)) return "正在查阅资料";
+  if (/思路/.test(clean)) return "正在整理思路";
+  if (/执行|编辑|运行|操作|委派/.test(clean)) return "正在执行操作";
+  return undefined;
+}
+
+function wrapAcpDepsWithPublicActivity(
+  acp: CollabBotModels["acp"],
+  reportActivity?: RoomActivitySink,
+): Pick<AcpBackedLlmDeps, "timeoutMs" | "callAcpPrompt" | "callAcpCancel" | "registerStream" | "onEvent" | "onBusy" | "onAcpToolStep"> {
+  if (!reportActivity) return acp;
+  const baseRegister = acp.registerStream;
+  return {
+    ...acp,
+    ...(baseRegister
+      ? {
+          registerStream: (streamId, deviceId, onEvent) =>
+            baseRegister(streamId, deviceId, (ev) => {
+              // Observe ONLY boolean phase presence; NEVER read, store, or emit raw reasoning text or tool arguments.
+              if (ev.kind === "reasoning" && ev.delta) {
+                reportActivity("正在深度思考");
+              }
+              onEvent(ev);
+            }),
+        }
+      : {}),
+    onAcpToolStep: (step) => {
+      reportActivity(mapAcpToolStepToRoomActivity(step));
+    },
+    onBusy: (label) => {
+      const mapped = mapAcpBusyToRoomActivity(label);
+      if (mapped) reportActivity(mapped);
+    },
+  };
+}
+
 /** Strict pinned-computer ACP route for explicit `executionMode === "acp"` (zero reroute, zero silent fallback). */
 function pinnedLocalModel(
   deps: CollabBotModels,
   cfg: Local,
   runId: string,
   consumeClearCooldown?: () => boolean,
+  reportActivity?: RoomActivitySink,
 ): Llm {
   const device = () => deps.devices().find(d => d.kind === "host" && d.online && d.id === cfg.deviceId);
   if (!device() || !cfg.harness) throw new Error(MODEL_ERRORS.offline);
   const llm = createAcpBackedLlm({
-    ...deps.acp,
+    ...wrapAcpDepsWithPublicActivity(deps.acp, reportActivity),
     // A fresh host session is deliberate. History comes only from this authorized room.
     sessionKey: "assistant:collab:" + runId,
     getAcpConfig: () => ({ ...cfg, permissionMode: "ask", fallbacks: [], fallbackToModel: false }),
@@ -148,6 +217,7 @@ function followMainAcpModel(
   botEffort: string | undefined,
   runId: string,
   consumeClearCooldown?: () => boolean,
+  reportActivity?: RoomActivitySink,
 ): Llm {
   const resolveConfig = (): AssistantAcpConfig | undefined => {
     const acp = deps.main().acp;
@@ -162,7 +232,7 @@ function followMainAcpModel(
     ? (botEffort ? req => baseFallback({ ...req, reasoningEffortOverride: botEffort }) : baseFallback)
     : undefined;
   const llm = createAcpBackedLlm({
-    ...deps.acp,
+    ...wrapAcpDepsWithPublicActivity(deps.acp, reportActivity),
     sessionKey: "assistant:collab:" + runId,
     getAcpConfig: resolveConfig,
     resolveHostDevice: router
@@ -194,14 +264,16 @@ function resolve(
   deps: CollabBotModels,
   runId: string,
   consumeClearCooldown?: () => boolean,
+  reportActivity?: RoomActivitySink,
 ): { local: boolean; llm: Llm } {
   const effort = model.thinkingEffort === "default" ? undefined : model.thinkingEffort;
   if (model.executionMode === "acp") {
     return { local: true, llm: pinnedLocalModel(deps, {
       deviceId: model.acpDeviceId, harness: model.acpHarness, model: model.acpModel, effort,
-    }, runId, consumeClearCooldown) };
+    }, runId, consumeClearCooldown, reportActivity) };
   }
   let cloud: Llm | undefined;
+  let attachSafeReasoningActivity = false;
   if (model.executionMode === "cloud") {
     let target: LlmTarget | undefined;
     try { target = deps.target?.(model.providerId, model.model); }
@@ -213,15 +285,28 @@ function resolve(
     delete extraBody.model;
     if (effort) delete extraBody.reasoning_effort;
     cloud = makeLlm({ targets: [{ ...target, extraBody, ...(effort && { reasoningEffort: effort }) }] });
+    attachSafeReasoningActivity = true;
   } else {
     const main = deps.main();
     if (main.acp?.harness) {
-      return { local: true, llm: followMainAcpModel(deps, effort, runId, consumeClearCooldown) };
+      return { local: true, llm: followMainAcpModel(deps, effort, runId, consumeClearCooldown, reportActivity) };
     }
     cloud = main.llm;
   }
   if (!cloud) throw new Error(MODEL_ERRORS.missing);
-  return { local: false, llm: effort ? req => cloud({ ...req, reasoningEffortOverride: effort }) : cloud };
+  const cloudLlm = cloud;
+  if (attachSafeReasoningActivity && reportActivity) {
+    return {
+      local: false,
+      llm: req => cloudLlm({
+        ...req,
+        ...(effort ? { reasoningEffortOverride: effort } : {}),
+        // Signal ONLY the fixed public activity when cloud reasoning streams; discard delta text completely.
+        onReasoning: () => { reportActivity("正在深度思考"); },
+      }),
+    };
+  }
+  return { local: false, llm: effort ? req => cloudLlm({ ...req, reasoningEffortOverride: effort }) : cloudLlm };
 }
 
 export interface DirectInputs {
@@ -264,10 +349,11 @@ export function collabBotModel(
       }
     : undefined;
   return async req => {
+    const reportActivity = readRoomActivitySink(req);
     const model = botModelToChat(bot);
     let local = model.executionMode === "acp";
     try {
-      const choice = resolve(model, deps, runId, consumeClearCooldown);
+      const choice = resolve(model, deps, runId, consumeClearCooldown, reportActivity);
       local = choice.local;
       return await choice.llm(direct ? directInputs(req, bot, direct) : req);
     } catch (error) {

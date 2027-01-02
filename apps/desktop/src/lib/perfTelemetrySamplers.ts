@@ -18,6 +18,8 @@ export const CONTINUOUS_RAF_LONG_50_MS = 50;
 export const CONTINUOUS_RAF_LONG_100_MS = 100;
 /** Critical freeze-adjacent inter-frame RAF threshold (ms). */
 export const CONTINUOUS_RAF_LONG_250_MS = 250;
+/** Low-frequency timer-drift sampling cadence (4Hz active, 0Hz idle/hidden) replacing 120Hz continuous RAF on WKWebView. */
+export const TIMER_DRIFT_POLL_INTERVAL_MS = 250;
 /** Maximum number of per-method RPC summaries included in each periodic `perf.rpc` window payload. */
 export const MAX_RPC_METHOD_SUMMARY_ENTRIES = 6;
 /** Threshold (ms) distinguishing normal vs slow RPCs for distribution accounting. */
@@ -106,6 +108,143 @@ export function startContinuousRafLongFrameDetector(
       cancelFrame(rafId);
       rafId = 0;
     }
+  };
+
+  const onVisibilityOrFocus = () => {
+    if (deps.isActive()) kick();
+    else pause();
+  };
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("focus", onVisibilityOrFocus);
+    window.addEventListener("blur", pause);
+    window.addEventListener("pointerdown", kick, { capture: true, passive: true });
+    window.addEventListener("keydown", kick, { capture: true, passive: true });
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+  }
+  kick();
+
+  return {
+    recordDeltaMs,
+    drain: (): ContinuousLongFrameSnapshot => {
+      const snap: ContinuousLongFrameSnapshot = {
+        continuousLongFrames50ms: frames50,
+        continuousLongFrames100ms: frames100,
+        continuousLongFrames250ms: frames250,
+        continuousMaxFrameMs: Math.round(maxFrameMs * 10) / 10,
+        continuousActiveMs: Math.round(activeMs),
+        continuousSampledFrames: sampledFrames,
+      };
+      frames50 = 0;
+      frames100 = 0;
+      frames250 = 0;
+      maxFrameMs = 0;
+      activeMs = 0;
+      sampledFrames = 0;
+      return snap;
+    },
+    stop: () => {
+      stopped = true;
+      pause();
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("focus", onVisibilityOrFocus);
+        window.removeEventListener("blur", pause);
+        window.removeEventListener("pointerdown", kick, true);
+        window.removeEventListener("keydown", kick, true);
+      }
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      }
+    },
+  };
+}
+
+export interface TimerDriftDetectorDeps {
+  isActive: () => boolean;
+  intervalMs?: number;
+  now?: () => number;
+  setIntervalFn?: (cb: () => void, ms: number) => number;
+  clearIntervalFn?: (id: number) => void;
+}
+
+/**
+ * Lightweight 4Hz timer-drift main-thread stall detector for WebViews lacking `PerformanceObserver("longtask")`
+ * (e.g. macOS WKWebView). Uses zero `requestAnimationFrame` wakeups, auto-pauses cleanly on blur/hidden/idle
+ * (0Hz when idle), and reports the same `>=50ms` / `>=100ms` / `>=250ms` stall snapshot contract.
+ */
+export function startTimerDriftLongTaskDetector(
+  deps: TimerDriftDetectorDeps,
+): ContinuousRafLongFrameDetector {
+  const intervalMs = Math.max(50, deps.intervalMs ?? TIMER_DRIFT_POLL_INTERVAL_MS);
+  const nowFn =
+    deps.now ??
+    (typeof performance !== "undefined" && typeof performance.now === "function"
+      ? () => performance.now()
+      : () => Date.now());
+  const setInt =
+    deps.setIntervalFn ??
+    (typeof window !== "undefined" && typeof window.setInterval === "function"
+      ? (cb: () => void, ms: number) => window.setInterval(cb, ms)
+      : null);
+  const clearInt =
+    deps.clearIntervalFn ??
+    (typeof window !== "undefined" && typeof window.clearInterval === "function"
+      ? (id: number) => window.clearInterval(id)
+      : null);
+
+  let frames50 = 0;
+  let frames100 = 0;
+  let frames250 = 0;
+  let maxFrameMs = 0;
+  let activeMs = 0;
+  let sampledFrames = 0;
+  let lastTickAt = 0;
+  let timerId = 0;
+  let stopped = false;
+
+  const recordDeltaMs = (driftMs: number): void => {
+    if (!Number.isFinite(driftMs) || driftMs < 0) return;
+    if (driftMs >= CONTINUOUS_RAF_SLEEP_JUMP_GUARD_MS) return;
+    sampledFrames += 1;
+    activeMs += intervalMs + driftMs;
+    if (driftMs > maxFrameMs) maxFrameMs = driftMs;
+    if (driftMs >= CONTINUOUS_RAF_LONG_50_MS) frames50 += 1;
+    if (driftMs >= CONTINUOUS_RAF_LONG_100_MS) frames100 += 1;
+    if (driftMs >= CONTINUOUS_RAF_LONG_250_MS) frames250 += 1;
+  };
+
+  const pause = () => {
+    lastTickAt = 0;
+    if (timerId !== 0 && clearInt) {
+      clearInt(timerId);
+      timerId = 0;
+    }
+  };
+
+  const tick = () => {
+    if (stopped) {
+      pause();
+      return;
+    }
+    if (!deps.isActive()) {
+      pause();
+      return;
+    }
+    const now = nowFn();
+    if (lastTickAt > 0) {
+      const elapsed = now - lastTickAt;
+      const drift = Math.max(0, elapsed - intervalMs);
+      recordDeltaMs(drift);
+    }
+    lastTickAt = now;
+  };
+
+  const kick = () => {
+    if (stopped || timerId !== 0 || !setInt || !deps.isActive()) return;
+    lastTickAt = nowFn();
+    timerId = setInt(tick, intervalMs);
   };
 
   const onVisibilityOrFocus = () => {

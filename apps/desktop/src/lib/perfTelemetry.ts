@@ -2,14 +2,14 @@ import { workspace } from "./workspaceAccess";
 import { recordLastClickLabel, startDesktopFreezeWatchdogClient } from "./freezeWatchdogClient";
 import { formatOptionalMs } from "./globalErrorDedup"; import { logger } from "./log";
 import {
-  startContinuousRafLongFrameDetector,
+  startTimerDriftLongTaskDetector,
   summarizeNormalRpcWindow,
   type ContinuousLongFrameSnapshot,
   type ContinuousRafLongFrameDetector,
 } from "./perfTelemetrySamplers";
 import { getAgentByKeyIndex, liveStore } from "./store";
 export { makeLagTracker, setActivePreviewContext, setActiveUploadContext, adjustInFlightRpcCount } from "./freezeWatchdogClient";
-export { startContinuousRafLongFrameDetector, summarizeNormalRpcWindow } from "./perfTelemetrySamplers";
+export { startContinuousRafLongFrameDetector, startTimerDriftLongTaskDetector, summarizeNormalRpcWindow } from "./perfTelemetrySamplers";
 
 export interface FrameStats {
   frames: number;
@@ -473,7 +473,8 @@ export function startDesktopPerfTelemetry(): () => void {
 
   let continuousDetector: ContinuousRafLongFrameDetector | null = null;
   if (!longTaskSupported) {
-    continuousDetector = startContinuousRafLongFrameDetector({
+    // Use low-frequency timer-drift sampling (4Hz active, 0Hz idle/hidden) instead of an always-on 120Hz RAF loop.
+    continuousDetector = startTimerDriftLongTaskDetector({
       isActive: () => isDocumentActiveForRafSampling() && Date.now() - lastUserInputAt <= IDLE_RAF_CUTOFF_MS,
     });
   }

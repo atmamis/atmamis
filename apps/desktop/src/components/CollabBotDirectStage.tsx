@@ -40,10 +40,36 @@ import { modelName } from "./CollabBotModelControls";
 import { directReceipts, type DirectRecovery } from "../lib/directRoomRecovery";
 import { useDirectRecovery } from "./DirectRoomRecovery";
 import { followConversationPhone } from "../lib/phoneNavigation";
+import { subscribeSecondTick } from "../lib/energyClock";
 
 export type { DirectRecovery };
 
 const phaseLabels = { thinking: "正在思考", reading_project: "正在核对项目进度", responding: "正在整理回复" } as const;
+/** Reveal live elapsed seconds after quick-reply latency (matches `AssistantThinkingOrb`). */
+const DIRECT_BUSY_ELAPSED_SHOW_AFTER_SEC = 3;
+/** Max fallback poll cycles while direct bot is busy (6 min at 1.5s interval for long reasoning turns). */
+const DIRECT_BOT_ROOM_POLL_MAX_CYCLES = 240;
+/** Max age window (ms) when seeding elapsed timer from an already-busy room's latest user message. */
+const DIRECT_BUSY_SEED_MAX_AGE_MS = 10 * 60_000;
+
+/** Formats a safe public live activity/phase label plus elapsed seconds while a direct turn is running. */
+export function resolveDirectBusyLabel(
+  reply: BotRoomLiveReply | undefined,
+  busy: boolean,
+  elapsedSeconds: number,
+): string | null {
+  const activity = typeof (reply as { activity?: unknown } | undefined)?.activity === "string"
+    ? (reply as { activity?: string }).activity?.trim()
+    : "";
+  const base = activity || (reply ? phaseLabels[reply.phase] : busy ? "正在思考" : null);
+  if (!base) return null;
+  const secs = Number.isFinite(elapsedSeconds) && elapsedSeconds > 0 ? Math.floor(elapsedSeconds) : 0;
+  if (secs < DIRECT_BUSY_ELAPSED_SHOW_AFTER_SEC) return base;
+  if (secs < 60) return `${base} · ${secs}s`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return rem > 0 ? `${base} · ${mins}分${rem}秒` : `${base} · ${mins}分`;
+}
 
 type Send = (text: string, images: AssistantImageUploadInput[]) => Promise<void>;
 
@@ -339,7 +365,9 @@ export function RoomConversation({ client, room, settings, setSettings, topics, 
   const failed = outbox?.filter(d => d.status === "failed" && !room.messages.some(m =>
     !m.localDraftFailure && m.role === "user" && m.requestId === d.requestId));
   useEffect(() => subscribeOpenBotRoom(roomId), [roomId]);
-  useEffect(() => { if (busy && !mock) return startBotRoomMessageSync(roomId); }, [roomId, busy, mock]);
+  useEffect(() => {
+    if (busy && !mock) return startBotRoomMessageSync(roomId, { maxCycles: DIRECT_BOT_ROOM_POLL_MAX_CYCLES });
+  }, [roomId, busy, mock]);
   const history = async () => {
     const beforeSequence = room.nextBeforeSequence ?? room.messages[0]?.sequence;
     if (!beforeSequence || paging) return;
@@ -365,6 +393,29 @@ export function RoomConversation({ client, room, settings, setSettings, topics, 
   };
   const statusLine = !enabled ? "已停用，可在能力档案中重新启用" : !online ? "连接中，草稿已保留" : null;
   const hasPreview = reply?.phase === "responding" && Boolean(reply.text?.trim());
+  const activeRunKey = busy ? `${roomId}:${reply?.runId ?? room.sequence ?? 0}` : "";
+  const busyStartedAtRef = useRef<{ key: string; at: number } | null>(null);
+  const [busyElapsedSec, setBusyElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!busy || hasPreview) {
+      busyStartedAtRef.current = null;
+      setBusyElapsedSec(0);
+      return;
+    }
+    const now = Date.now();
+    if (busyStartedAtRef.current?.key !== activeRunKey) {
+      const lastUserTs = [...room.messages].reverse().find(m => m.role === "user")?.createdAt;
+      const seededAt = typeof lastUserTs === "number" && lastUserTs > 0 && lastUserTs <= now && now - lastUserTs <= DIRECT_BUSY_SEED_MAX_AGE_MS
+        ? lastUserTs : now;
+      busyStartedAtRef.current = { key: activeRunKey, at: seededAt };
+      setBusyElapsedSec(Math.max(0, Math.floor((now - seededAt) / 1000)));
+    }
+    return subscribeSecondTick((tickNow) => {
+      const start = busyStartedAtRef.current?.at ?? tickNow;
+      setBusyElapsedSec(Math.max(0, Math.floor((tickNow - start) / 1000)));
+    });
+  }, [activeRunKey, busy, hasPreview, room.messages]);
+  const directBusyLabel = resolveDirectBusyLabel(reply, busy, busyElapsedSec);
   const isStartLayout = !items.length && !blockedCount && !busy && enabled && online;
   const subjectBot = projectBotStore.use(s => s.overview?.projects.find(p => p.bot.projectId === settings.bot.projectId)?.bot);
   const portraitBot = settings.bot.avatarId ? settings.bot : subjectBot ?? settings.bot;
@@ -374,7 +425,7 @@ export function RoomConversation({ client, room, settings, setSettings, topics, 
   );
   const heroDetail = (settings.bot.specialty || "协作助理") + " · " + modelName(settings.chatModel);
   return render({
-    roomId, settings, items, busy, hasPreview, blockedCount, recoveries, setRetryPrefill, label: reply ? phaseLabels[reply.phase] : busy ? "正在思考" : null,
+    roomId, settings, items, busy, hasPreview, blockedCount, recoveries, setRetryPrefill, label: directBusyLabel,
     stage: { kind: items.length || blockedCount ? "active_thread" : "ready_empty",
       isStartLayout,
       canRetryLoad: false, canSend: enabled && online && !busy && !pending && delivery?.status !== "pending", statusLine, hasVisibleMessages: !!items.length || !!blockedCount },

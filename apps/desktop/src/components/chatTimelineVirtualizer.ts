@@ -9,7 +9,7 @@
  * - Bottom stickiness when live streaming rows append
  * - Always-mounted pinned indices (e.g. active interactive question or live tail)
  */
-import { createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { ChatRow } from "../lib/chatFold";
 
 /** Minimum projected row count before windowed virtualization activates. */
@@ -202,16 +202,36 @@ export interface UseChatTimelineVirtualWindowOptions<T extends { key: string; ro
   scopeKey: string;
   isVisible: boolean;
   isTailSegment: boolean;
+  /** Disable inner virtualization when an outer container already windows rows (e.g. `useChatWindow`). */
+  disabled?: boolean;
   pinnedIndices?: readonly number[];
   threshold?: number;
   overscan?: number;
 }
 
+export type ObserveVirtualRowFn = (el: HTMLElement, rowKey: string, index: number) => () => void;
+
 export interface ChatTimelineVirtualState {
   containerRef: RefObject<HTMLDivElement | null>;
   window: TimelineVirtualWindow;
   measureRow: (rowKey: string, index: number, heightPx: number) => void;
+  observeRow: ObserveVirtualRowFn;
 }
+
+interface ScrollViewportState {
+  scopeKey: string;
+  scrollTop: number;
+  viewportHeight: number;
+  measured: boolean;
+}
+
+/** Preserves flex-column cross-axis semantics so `.bubble-row.user { align-self: flex-end }` stays flush-right. */
+const VIRTUAL_ROW_SLOT_STYLE: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  width: "100%",
+  flexShrink: 0,
+};
 
 /**
  * React hook maintaining a height-cached virtualized slice of `projectedRows`,
@@ -220,12 +240,17 @@ export interface ChatTimelineVirtualState {
 export function useChatTimelineVirtualWindow<T extends { key: string; row: ChatRow }>(
   opts: UseChatTimelineVirtualWindowOptions<T>,
 ): ChatTimelineVirtualState {
-  const { entries, scopeKey, isVisible, isTailSegment, pinnedIndices, threshold, overscan } = opts;
+  const { entries, scopeKey, isVisible, isTailSegment, disabled = false, pinnedIndices, threshold, overscan } = opts;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const heightCacheRef = useRef<Map<string, number>>(new Map());
   const lastScopeRef = useRef<string>(scopeKey);
+  const lastViewportHeightRef = useRef<number>(TIMELINE_VIRTUAL_DEFAULT_VIEWPORT_PX);
+  const measureRafRef = useRef<number>(0);
+  const rowMetaMapRef = useRef<Map<HTMLElement, { rowKey: string; index: number }>>(new Map());
+  const sharedRowObserverRef = useRef<ResizeObserver | null>(null);
   const [measureVersion, setMeasureVersion] = useState(0);
-  const [scrollState, setScrollState] = useState<{ scrollTop: number; viewportHeight: number; measured: boolean }>({
+  const [scrollState, setScrollState] = useState<ScrollViewportState>({
+    scopeKey,
     scrollTop: 0,
     viewportHeight: TIMELINE_VIRTUAL_DEFAULT_VIEWPORT_PX,
     measured: false,
@@ -236,11 +261,12 @@ export function useChatTimelineVirtualWindow<T extends { key: string; row: ChatR
     heightCacheRef.current.clear();
   }
 
-  useEffect(() => {
-    setScrollState({ scrollTop: 0, viewportHeight: TIMELINE_VIRTUAL_DEFAULT_VIEWPORT_PX, measured: false });
-  }, [scopeKey]);
+  const effectiveScroll: ScrollViewportState =
+    scrollState.scopeKey === scopeKey
+      ? scrollState
+      : { scopeKey, scrollTop: 0, viewportHeight: lastViewportHeightRef.current, measured: false };
 
-  const shouldVirtualize = entries.length >= (threshold ?? TIMELINE_VIRTUALIZATION_THRESHOLD_ROWS);
+  const shouldVirtualize = !disabled && entries.length >= (threshold ?? TIMELINE_VIRTUALIZATION_THRESHOLD_ROWS);
 
   useLayoutEffect(() => {
     if (!shouldVirtualize || !isVisible) return;
@@ -249,48 +275,76 @@ export function useChatTimelineVirtualWindow<T extends { key: string; row: ChatR
     if (!containerEl || !scrollEl) return;
 
     let rafId = 0;
-    const syncViewport = () => {
+    let pendingFromScroll = false;
+
+    const syncViewport = (fromScroll: boolean) => {
       rafId = 0;
       const containerRect = containerEl.getBoundingClientRect();
       const scrollRect = scrollEl.getBoundingClientRect();
       const relativeTop = Math.max(0, scrollRect.top - containerRect.top);
       const viewportHeight = Math.max(120, scrollEl.clientHeight || TIMELINE_VIRTUAL_DEFAULT_VIEWPORT_PX);
+      lastViewportHeightRef.current = viewportHeight;
+
       setScrollState((prev) => {
+        const sameScope = prev.scopeKey === scopeKey;
+        // On initial mount/resize before parent tail-pinning or user scroll, keep `anchorTail` active
+        // while `scrollEl.scrollTop <= 1` so tail rows stay mounted instead of flashing a blank bottom spacer.
+        if (!fromScroll && isTailSegment && scrollEl.scrollTop <= 1) {
+          if (sameScope && prev.measured) {
+            return Math.abs(prev.viewportHeight - viewportHeight) < 8 ? prev : { ...prev, viewportHeight };
+          }
+          if (sameScope && !prev.measured && Math.abs(prev.viewportHeight - viewportHeight) < 8) {
+            return prev;
+          }
+          return { scopeKey, scrollTop: 0, viewportHeight, measured: false };
+        }
         if (
+          sameScope &&
           prev.measured &&
           Math.abs(prev.scrollTop - relativeTop) < 8 &&
           Math.abs(prev.viewportHeight - viewportHeight) < 8
         ) {
           return prev;
         }
-        return { scrollTop: relativeTop, viewportHeight, measured: true };
+        return { scopeKey, scrollTop: relativeTop, viewportHeight, measured: true };
       });
     };
 
-    const scheduleSync = () => {
+    const scheduleSync = (fromScroll: boolean) => {
+      if (fromScroll) pendingFromScroll = true;
       if (rafId !== 0) return;
       if (typeof requestAnimationFrame === "function") {
-        rafId = requestAnimationFrame(syncViewport);
+        rafId = requestAnimationFrame(() => {
+          const triggeredByScroll = pendingFromScroll;
+          pendingFromScroll = false;
+          syncViewport(triggeredByScroll);
+        });
       } else {
-        syncViewport();
+        const triggeredByScroll = pendingFromScroll;
+        pendingFromScroll = false;
+        syncViewport(triggeredByScroll);
       }
     };
 
-    syncViewport();
-    scrollEl.addEventListener("scroll", scheduleSync, { passive: true });
+    const onScroll = () => scheduleSync(true);
+    const onResize = () => scheduleSync(false);
+
+    syncViewport(false);
+    scrollEl.addEventListener("scroll", onScroll, { passive: true });
     let resizeObs: ResizeObserver | null = null;
     if (typeof ResizeObserver === "function") {
-      resizeObs = new ResizeObserver(scheduleSync);
+      resizeObs = new ResizeObserver(onResize);
       resizeObs.observe(scrollEl);
     }
     return () => {
-      scrollEl.removeEventListener("scroll", scheduleSync);
+      scrollEl.removeEventListener("scroll", onScroll);
       resizeObs?.disconnect();
       if (rafId !== 0 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
     };
-  }, [shouldVirtualize, isVisible, scopeKey, entries.length]);
+  }, [shouldVirtualize, isVisible, scopeKey, isTailSegment]);
 
   const heights = useMemo(() => {
+    if (!shouldVirtualize) return [];
     const cache = heightCacheRef.current;
     const out = new Array<number>(entries.length);
     const hasMeasurements = measureVersion > 0 && cache.size > 0;
@@ -300,25 +354,57 @@ export function useChatTimelineVirtualWindow<T extends { key: string; row: ChatR
       out[i] = cached !== undefined ? cached : estimateTimelineRowHeight(entry.row as Pick<ChatRow, "kind"> & { text?: string });
     }
     return out;
-  }, [entries, measureVersion]);
+  }, [shouldVirtualize, entries, measureVersion]);
 
-  const win = useMemo(
-    () =>
-      computeTimelineVirtualWindow({
-        count: entries.length,
-        heights,
-        scrollTop: scrollState.scrollTop,
-        viewportHeight: scrollState.viewportHeight,
-        anchorTail: isTailSegment && !scrollState.measured,
-        pinnedIndices,
-        threshold,
-        overscan,
-      }),
-    [entries.length, heights, scrollState.scrollTop, scrollState.viewportHeight, scrollState.measured, isTailSegment, pinnedIndices, threshold, overscan],
-  );
+  const win = useMemo<TimelineVirtualWindow>(() => {
+    if (!shouldVirtualize) {
+      return {
+        virtualized: false,
+        startIndex: 0,
+        endIndex: entries.length - 1,
+        topSpacerPx: 0,
+        bottomSpacerPx: 0,
+        totalHeightPx: 0,
+        extraPinnedIndices: [],
+      };
+    }
+    return computeTimelineVirtualWindow({
+      count: entries.length,
+      heights,
+      scrollTop: effectiveScroll.scrollTop,
+      viewportHeight: effectiveScroll.viewportHeight,
+      anchorTail: isTailSegment && !effectiveScroll.measured,
+      pinnedIndices,
+      threshold,
+      overscan,
+    });
+  }, [
+    shouldVirtualize,
+    entries.length,
+    heights,
+    effectiveScroll.scrollTop,
+    effectiveScroll.viewportHeight,
+    effectiveScroll.measured,
+    isTailSegment,
+    pinnedIndices,
+    threshold,
+    overscan,
+  ]);
 
   const startIndexRef = useRef(win.startIndex);
   startIndexRef.current = win.startIndex;
+
+  const scheduleMeasureFlush = useCallback(() => {
+    if (measureRafRef.current !== 0) return;
+    if (typeof requestAnimationFrame === "function") {
+      measureRafRef.current = requestAnimationFrame(() => {
+        measureRafRef.current = 0;
+        setMeasureVersion((v) => v + 1);
+      });
+    } else {
+      setMeasureVersion((v) => v + 1);
+    }
+  }, []);
 
   const measureRow = useCallback((rowKey: string, index: number, heightPx: number) => {
     if (!Number.isFinite(heightPx) || heightPx <= 0) return;
@@ -341,38 +427,81 @@ export function useChatTimelineVirtualWindow<T extends { key: string; row: ChatR
         }
       }
     }
-    setMeasureVersion((v) => v + 1);
+    scheduleMeasureFlush();
+  }, [scheduleMeasureFlush]);
+
+  const measureRowRef = useRef(measureRow);
+  measureRowRef.current = measureRow;
+
+  const observeRow = useCallback<ObserveVirtualRowFn>((el, rowKey, index) => {
+    rowMetaMapRef.current.set(el, { rowKey, index });
+    const initialH = el.getBoundingClientRect().height;
+    if (initialH > 0) measureRowRef.current(rowKey, index, initialH);
+
+    if (typeof ResizeObserver === "function") {
+      if (!sharedRowObserverRef.current) {
+        sharedRowObserverRef.current = new ResizeObserver((roEntries) => {
+          for (const entry of roEntries) {
+            const meta = rowMetaMapRef.current.get(entry.target as HTMLElement);
+            if (!meta) continue;
+            const borderBox = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+            const h =
+              borderBox && typeof borderBox.blockSize === "number" && borderBox.blockSize > 0
+                ? borderBox.blockSize
+                : entry.contentRect.height > 0
+                  ? entry.contentRect.height
+                  : (entry.target as HTMLElement).getBoundingClientRect().height;
+            if (h > 0) measureRowRef.current(meta.rowKey, meta.index, h);
+          }
+        });
+      }
+      sharedRowObserverRef.current.observe(el);
+    }
+
+    return () => {
+      rowMetaMapRef.current.delete(el);
+      sharedRowObserverRef.current?.unobserve(el);
+    };
   }, []);
 
-  return { containerRef, window: win, measureRow };
+  useEffect(() => {
+    return () => {
+      sharedRowObserverRef.current?.disconnect();
+      sharedRowObserverRef.current = null;
+      rowMetaMapRef.current.clear();
+      if (measureRafRef.current !== 0 && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(measureRafRef.current);
+        measureRafRef.current = 0;
+      }
+    };
+  }, []);
+
+  return { containerRef, window: win, measureRow, observeRow };
 }
 
-/** Lightweight ResizeObserver wrapper measuring a single virtualized row's rendered height. */
-export function VirtualTimelineRowSlot({
+/** Lightweight flex-column slot registered onto the shared ResizeObserver for virtualized row height caching. */
+export const VirtualTimelineRowSlot = memo(function VirtualTimelineRowSlot({
   rowKey,
   index,
+  observeRow,
   onMeasure,
   children,
 }: {
   rowKey: string;
   index: number;
-  onMeasure: (rowKey: string, index: number, heightPx: number) => void;
+  observeRow?: ObserveVirtualRowFn;
+  onMeasure?: (rowKey: string, index: number, heightPx: number) => void;
   children: ReactNode;
 }) {
   const slotRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const el = slotRef.current;
     if (!el) return;
-    const report = () => {
-      const h = el.getBoundingClientRect().height;
-      if (h > 0) onMeasure(rowKey, index, h);
-    };
-    report();
-    if (typeof ResizeObserver !== "function") return;
-    const obs = new ResizeObserver(report);
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [rowKey, index, onMeasure]);
+    if (observeRow) return observeRow(el, rowKey, index);
+    if (!onMeasure) return;
+    const h = el.getBoundingClientRect().height;
+    if (h > 0) onMeasure(rowKey, index, h);
+  }, [rowKey, index, observeRow, onMeasure]);
 
-  return createElement("div", { ref: slotRef, "data-virtual-row-index": index, style: { width: "100%" } }, children);
-}
+  return createElement("div", { ref: slotRef, "data-virtual-row-index": index, style: VIRTUAL_ROW_SLOT_STYLE }, children);
+});

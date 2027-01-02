@@ -6380,7 +6380,7 @@ export const AgentDetailPanel = memo(function AgentDetailPanel({
                       liveTurn={page.tail && turn?.owner && seg.rows.includes(turn.owner) ? turn : null}
                       agentErrored={Boolean(!activeSub && agent.errored)}
                       isVisible={isChatVisible}
-                      isTailSegment={page.tail && segIdx === lastRowsSegIdx}
+                      isTailSegment={page.tail && segIdx === lastRowsSegIdx} virtualize={false}
                       activeQuestionCallId={questionDeck?.callId ?? null}
                       sessionScopeKey={liveArrivalScopeKey}
                       freshLiveIds={freshLiveIds}

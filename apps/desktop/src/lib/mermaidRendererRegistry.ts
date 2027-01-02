@@ -16,14 +16,16 @@ export function getMermaidDiagramRenderer(): MermaidRendererComponent | null {
   return registeredMermaidRenderer;
 }
 
+export function subscribeMermaidDiagramRenderer(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
 export function useMermaidDiagramRenderer(): MermaidRendererComponent | null {
   return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => {
-        listeners.delete(cb);
-      };
-    },
+    subscribeMermaidDiagramRenderer,
     getMermaidDiagramRenderer,
     getMermaidDiagramRenderer,
   );

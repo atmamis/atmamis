@@ -2690,6 +2690,8 @@ interface ChatTimelineRowsProps {
   agentErrored?: boolean;
   isVisible?: boolean;
   isTailSegment?: boolean;
+  /** Disable inner row virtualization when the parent already manages windowing (e.g. `useChatWindow`). */
+  virtualize?: boolean;
   liveTurn?: TimelineTurn | null;
   activeQuestionCallId?: string | null;
   sessionScopeKey?: string;
@@ -2737,7 +2739,7 @@ export const ChatTimelineRows = memo(function ChatTimelineRows({
   isWorking = false,
   agentErrored = false,
   isVisible = true,
-  isTailSegment = true, liveTurn,
+  isTailSegment = true, virtualize = true, liveTurn,
   activeQuestionCallId = null,
   sessionScopeKey,
   freshLiveIds,
@@ -2796,7 +2798,7 @@ export const ChatTimelineRows = memo(function ChatTimelineRows({
     }
     return out;
   }, [activeQuestionCallId, projectedRows]);
-  const virt = useChatTimelineVirtualWindow({ entries: projectedRows, scopeKey: scopePrefix, isVisible, isTailSegment, pinnedIndices });
+  const virt = useChatTimelineVirtualWindow({ entries: projectedRows, scopeKey: scopePrefix, isVisible, isTailSegment, disabled: !virtualize, pinnedIndices });
 
   const renderProjectedRow = (idx: number) => {
     const entry = projectedRows[idx]!;
@@ -2894,7 +2896,7 @@ export const ChatTimelineRows = memo(function ChatTimelineRows({
         {pinnedBefore.map((idx) => renderProjectedRow(idx))}
         {virt.window.topSpacerPx > 0 ? <div data-virtual-spacer="top" aria-hidden="true" style={{ height: virt.window.topSpacerPx, flex: "none" }} /> : null}
         {visibleIndices.map((idx) => (
-          <VirtualTimelineRowSlot key={projectedRows[idx]!.key} rowKey={projectedRows[idx]!.key} index={idx} onMeasure={virt.measureRow}>{renderProjectedRow(idx)}</VirtualTimelineRowSlot>
+          <VirtualTimelineRowSlot key={projectedRows[idx]!.key} rowKey={projectedRows[idx]!.key} index={idx} observeRow={virt.observeRow} onMeasure={virt.measureRow}>{renderProjectedRow(idx)}</VirtualTimelineRowSlot>
         ))}
         {virt.window.bottomSpacerPx > 0 ? <div data-virtual-spacer="bottom" aria-hidden="true" style={{ height: virt.window.bottomSpacerPx, flex: "none" }} /> : null}
         {pinnedAfter.map((idx) => renderProjectedRow(idx))}

@@ -237,7 +237,7 @@ function RevealExplorer({
   );
 }
 
-const PortalAudioButton = createPortalAudioButton({ liveStore, settingsStore, findAgent, portalStore, selectPortalItem, subscribeStream, PocketIconButton });
+const PortalAudioButton = createPortalAudioButton({ liveStore, settingsStore, findAgent, portalStore, selectPortalItem, subscribeStream, PocketIconButton }); const EMPTY_PORTAL_WINDOWS: RemoteWindowInfo[] = Object.freeze([]) as unknown as RemoteWindowInfo[];
 export function PortalViewerModal({
   open,
   fromPip = false,
@@ -258,7 +258,7 @@ export function PortalViewerModal({
   const toast = useToast();
   const itemsByKey = portalStore.use((s) => s.itemsByKey);
   const caps = portalStore.use((s) => s.capsByHost[hostId]);
-  const windows = portalStore.use((s) => s.windowsByHost[hostId] ?? []);
+  const windows = portalStore.use((s) => s.windowsByHost[hostId] ?? EMPTY_PORTAL_WINDOWS);
   liveStore.use((s) => s.direct[hostId]);
   const relayRttMs = liveStore.use((s) => s.rttMs);
   const [, setTransportTick] = useState(0);

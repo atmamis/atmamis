@@ -188,6 +188,11 @@ export interface AssistantPhoneJournalTabProps {
   onOpenUrl?: (href: string, title: string) => void;
 }
 
+const EMPTY_ITEMS = Object.freeze([]) as unknown as ReturnType<typeof assistantStore.get>["items"];
+const EMPTY_SOURCES = Object.freeze([]) as unknown as ReturnType<typeof assistantSourcesStore.get>["sources"];
+const EMPTY_FEEDS = Object.freeze([]) as unknown as ReturnType<typeof taskBoardStore.get>["feeds"];
+const EMPTY_TASKS = Object.freeze([]) as unknown as ReturnType<typeof taskBoardStore.get>["tasks"];
+
 export function AssistantPhoneJournalTab({
   assistantId: assistantIdProp,
   assistantName: assistantNameProp,
@@ -214,10 +219,10 @@ export function AssistantPhoneJournalTab({
   const devices = liveStore.use((s) => s.devices);
   const agents = liveStore.use((s) => s.agents);
   const self = deviceId ? (devices[deviceId] ?? null) : null;
-  const items = assistantStore.use((s) => (isMain ? s.items : []));
-  const sources = assistantSourcesStore.use((s) => (isMain ? s.sources : []));
-  const feeds = taskBoardStore.use((s) => (isMain ? s.feeds : []));
-  const tasks = taskBoardStore.use((s) => (isMain ? s.tasks : []));
+  const items = assistantStore.use((s) => (isMain ? s.items : EMPTY_ITEMS));
+  const sources = assistantSourcesStore.use((s) => (isMain ? s.sources : EMPTY_SOURCES));
+  const feeds = taskBoardStore.use((s) => (isMain ? s.feeds : EMPTY_FEEDS));
+  const tasks = taskBoardStore.use((s) => (isMain ? s.tasks : EMPTY_TASKS));
   const teaEnabled = useTeaHouseEnabled();
   const tea = teaHouseStore.use((s) => s);
 

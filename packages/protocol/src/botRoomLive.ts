@@ -3,6 +3,32 @@ import { PROJECT_BOT_LIMITS } from "./projectBot.ts";
 /** Limit the repeated preview to 2 Ki UTF-16 code units per run. The final message is separate. */
 export const BOT_ROOM_LIVE_PREVIEW_CHARS = 2 * 1024;
 
+/**
+ * Closed allow-list of sanitized, public live activity labels for collaboration rooms.
+ * Raw chain-of-thought reasoning, tool arguments, file paths, and internal traces are NEVER permitted.
+ */
+export const BOT_ROOM_LIVE_ACTIVITIES = [
+  "正在思考",
+  "正在深度思考",
+  "正在核对项目进度",
+  "正在读取文件",
+  "正在检索信息",
+  "正在查阅资料",
+  "正在执行操作",
+  "正在整理思路",
+  "正在整理结果",
+  "正在切换备用引擎",
+  "正在重试生成",
+] as const;
+
+export type BotRoomLiveActivity = (typeof BOT_ROOM_LIVE_ACTIVITIES)[number];
+
+const BOT_ROOM_LIVE_ACTIVITY_SET: ReadonlySet<string> = new Set(BOT_ROOM_LIVE_ACTIVITIES);
+
+export function isBotRoomLiveActivity(value: unknown): value is BotRoomLiveActivity {
+  return typeof value === "string" && BOT_ROOM_LIVE_ACTIVITY_SET.has(value);
+}
+
 export interface BotRoomLiveReply {
   roomId: string;
   runId: string;
@@ -13,6 +39,8 @@ export interface BotRoomLiveReply {
   /** Per-run preview cursor. This is not a message sequence or a resumable token. */
   revision: number;
   phase: "thinking" | "reading_project" | "responding";
+  /** Optional sanitized public activity label from `BOT_ROOM_LIVE_ACTIVITIES` (never raw reasoning/tool args). */
+  activity?: BotRoomLiveActivity;
   /** Complete plain-text prefix, never a delta. Not authorized for Markdown or remote embeds. */
   text?: string;
   truncated?: true;
@@ -37,16 +65,19 @@ function identifier(value: unknown): value is string {
 
 function snapshot(value: unknown, room: RoomCursor, finished: Set<string>): BotRoomLiveReply | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
-  const { roomId, botId, runId, runRevision, sourceSequence, revision, phase, text, truncated } =
+  const { roomId, botId, runId, runRevision, sourceSequence, revision, phase, activity, text, truncated } =
     value as Record<keyof BotRoomLiveReply, unknown>;
   if (roomId !== room.roomId || !identifier(botId) || !room.memberBotIds.includes(botId) ||
       !identifier(runId) || finished.has(runId) || !positive(runRevision) || runRevision !== room.runRevision ||
       !positive(sourceSequence) || sourceSequence <= (room.stoppedThroughSequence ?? 0) ||
       sourceSequence > (room.sequence ?? 0) || !positive(revision)) return;
+  const safeActivity = isBotRoomLiveActivity(activity) ? activity : undefined;
   const cursor = { roomId, runId, botId, sourceSequence, runRevision, revision };
-  if (phase === "thinking" || phase === "reading_project") return { ...cursor, phase };
+  if (phase === "thinking" || phase === "reading_project") {
+    return { ...cursor, phase, ...(safeActivity ? { activity: safeActivity } : {}) };
+  }
   if (phase !== "responding" || typeof text !== "string" || !text || text.length > BOT_ROOM_LIVE_PREVIEW_CHARS) return;
-  return { ...cursor, phase, text, ...(truncated === true ? { truncated } : {}) };
+  return { ...cursor, phase, text, ...(safeActivity ? { activity: safeActivity } : {}), ...(truncated === true ? { truncated } : {}) };
 }
 
 /**

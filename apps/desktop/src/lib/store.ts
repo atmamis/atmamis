@@ -1,5 +1,5 @@
 import { createAnsweredPromptFence, promptIdentity } from "./agentPromptEvidence";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import type {
   Agent,
   AgentStatus,
@@ -367,13 +367,45 @@ export function createStore<T>(initial: T, project?: (prev: T, next: T) => T) {
       listeners.delete(fn);
     };
   };
-  const use = <U,>(selector: (s: T) => U): U =>
-    useSyncExternalStore(
-      subscribe,
-      () => selector(state),
-      () => selector(state),
-    );
+  const use = <U,>(selector: (s: T) => U): U => {
+    const cacheRef = useRef<{ has: boolean; value: U }>({ has: false, value: undefined as U });
+    const getSnapshot = () => {
+      const next = selector(state);
+      if (cacheRef.current.has && isSnapshotShallowEqual(cacheRef.current.value, next)) {
+        return cacheRef.current.value;
+      }
+      cacheRef.current = { has: true, value: next };
+      return next;
+    };
+    return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  };
   return { get, set, subscribe, use };
+}
+
+/** Shallow structural equality for arrays and plain objects, stabilizing `useSyncExternalStore` snapshots against React #185 loops. */
+export function isSnapshotShallowEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const protoA = Object.getPrototypeOf(a);
+  const protoB = Object.getPrototypeOf(b);
+  if (protoA !== protoB || (protoA !== Object.prototype && protoA !== null)) return false;
+  const keysA = Object.keys(a as Record<string, unknown>);
+  const keysB = Object.keys(b as Record<string, unknown>);
+  if (keysA.length !== keysB.length) return false;
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const k = keysA[i]!;
+    if (!Object.prototype.hasOwnProperty.call(recB, k) || !Object.is(recA[k], recB[k])) return false;
+  }
+  return true;
 }
 
 function readLegacySidebarGrouping(): SidebarAgentGrouping {

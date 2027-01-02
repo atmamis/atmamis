@@ -6,6 +6,41 @@ import { clip } from "./speech.ts";
 // The existing cold-start budget also bounds a stateful peer's emergency replay.
 const RECENT_MESSAGE_COUNT = 6;
 const RECENT_MESSAGE_CHARS = 1_200;
+/**
+ * Budget for the immediately preceding turn on cold-start (`forceNewSession`) ACP prompts.
+ * Matches direct-room history budget so a 5–6k assistant proposal is never chopped to 1,200 chars
+ * before a brief user confirmation like "可以的".
+ */
+const LATEST_PRIOR_MESSAGE_CHARS = 8_000;
+const LATEST_PRIOR_ELLIPSIS = "\n…（中段已省略）…\n";
+const LATEST_PRIOR_HEAD_SHARE = 0.6;
+
+function safePrefixUtf16(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  if (text.length <= maxChars) return text;
+  let end = maxChars;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
+function safeSuffixUtf16(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  if (text.length <= maxChars) return text;
+  let start = text.length - maxChars;
+  const code = text.charCodeAt(start);
+  if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+  return text.slice(start);
+}
+
+function clipLatestPriorMessage(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= LATEST_PRIOR_ELLIPSIS.length + 2) return safePrefixUtf16(text, maxChars);
+  const budget = maxChars - LATEST_PRIOR_ELLIPSIS.length;
+  const headChars = Math.floor(budget * LATEST_PRIOR_HEAD_SHARE);
+  const tailChars = budget - headChars;
+  return `${safePrefixUtf16(text, headChars)}${LATEST_PRIOR_ELLIPSIS}${safeSuffixUtf16(text, tailChars)}`;
+}
 
 function continuesTool(latest: Msg, round: number, toolChoice?: "auto" | "none") {
   return round > 0 && (toolChoice === "none" ||
@@ -125,7 +160,12 @@ export function formatAcpRoundPrompt(
       const m = allPrior[i]!;
       const raw = renderMessageContentText(m.content).trim();
       if (!raw) continue;
-      const rendered = clip(raw, raw.startsWith(HANDOFF_MESSAGE_PREFIX) ? ACP_HANDOFF_HISTORY_BUDGET_CHARS : RECENT_MESSAGE_CHARS);
+      const isImmediatePrior = i === allPrior.length - 1;
+      const rendered = raw.startsWith(HANDOFF_MESSAGE_PREFIX)
+        ? clip(raw, ACP_HANDOFF_HISTORY_BUDGET_CHARS)
+        : isImmediatePrior
+          ? clipLatestPriorMessage(raw, LATEST_PRIOR_MESSAGE_CHARS)
+          : clip(raw, RECENT_MESSAGE_CHARS);
       historyLines.push(`${m.role === "user" ? "用户" : "小羊"}:\n${rendered}`);
     }
     if (!historyLines.length) return "";

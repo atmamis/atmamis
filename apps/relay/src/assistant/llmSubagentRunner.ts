@@ -1,10 +1,10 @@
 /** Shared execution path for queued tasks, collaboration rooms and team dispatch. */
-import type { Llm } from "./llmTypes.ts";
+import type { Llm, LlmRequest } from "./llmTypes.ts";
 import type { RuntimeVaultInjector } from "./safetyBoundary.ts";
 import type { SubagentRunnerFn } from "./subagentEngine.ts";
 import { directProgress, projectReadTools, resolveProjectRead } from "./projectProgress.ts";
 import { directSystem, linkedSpacesSystemNote, subagentMessages } from "./roomContext.ts";
-import { markRoomProjectRead, roomTextStream } from "./botRoomLive.ts";
+import { bindRoomActivitySink, markRoomProjectRead, roomTextStream } from "./botRoomLive.ts";
 
 const SUBAGENT_LLM_MAX_TOKENS = 1_200;
 const SUBAGENT_PROGRESS_STARTED_PCT = 25;
@@ -39,7 +39,7 @@ export function createLlmSubagentRunner(
     const preview = roomTextStream(job, vault);
     const baseSubagentSystem =
       "你是 Atmamis 主助理派发的独立后台子任务执行器。仅针对给定任务输出简明、严谨、可直接交给主助理汇总的结论；严禁编造事实或执行未授权外部写操作。";
-    const res = await llm({
+    const req: LlmRequest = {
       ...(preview ? { onText: preview.onText, onAttemptStart: preview.reset, requireFinalEvent: true } : {}),
       system: direct ?? (spaceNote ? `${baseSubagentSystem}\n\n${spaceNote}` : baseSubagentSystem),
       messages: subagentMessages(job),
@@ -47,7 +47,9 @@ export function createLlmSubagentRunner(
       toolChoice: tools.length ? "auto" : "none",
       maxTokens: SUBAGENT_LLM_MAX_TOKENS,
       signal,
-    });
+    };
+    if (preview) bindRoomActivitySink(req, preview.onActivity);
+    const res = await llm(req);
     if (signal.aborted) throw new Error("cancelled");
     if (tools.length) {
       const receipt = await resolveProjectRead(job, res);
